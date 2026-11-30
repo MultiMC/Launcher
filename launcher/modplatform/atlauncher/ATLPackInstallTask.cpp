@@ -16,6 +16,7 @@
  */
 
 #include "ATLPackInstallTask.h"
+#include <QRegularExpression>
 
 #include <QtConcurrent/QtConcurrent>
 
@@ -504,7 +505,13 @@ void PackInstallTask::extractConfigs()
         return;
     }
 
-    m_extractFuture = QtConcurrent::run(QThreadPool::globalInstance(), MMCZip::extractDir, archivePath, extractDir.absolutePath() + "/minecraft");
+    // a lambda: QtConcurrent::run() takes functions and their arguments differently in Qt 5 and 6
+    const QString archive = archivePath;
+    const QString extractTarget = extractDir.absolutePath() + "/minecraft";
+    m_extractFuture = QtConcurrent::run(QThreadPool::globalInstance(), [archive, extractTarget]()
+    {
+        return MMCZip::extractDir(archive, extractTarget);
+    });
     connect(&m_extractFutureWatcher, &QFutureWatcher<QStringList>::finished, this, [&]()
     {
         downloadMods();
@@ -652,7 +659,14 @@ void PackInstallTask::onModsDownloaded() {
     jobPtr.reset();
 
     if(!modsToExtract.empty() || !modsToDecomp.empty() || !modsToCopy.empty()) {
-        m_modExtractFuture = QtConcurrent::run(QThreadPool::globalInstance(), this, &PackInstallTask::extractMods, modsToExtract, modsToDecomp, modsToCopy);
+        // the thread works on copies
+        const auto toExtract = modsToExtract;
+        const auto toDecomp = modsToDecomp;
+        const auto toCopy = modsToCopy;
+        m_modExtractFuture = QtConcurrent::run(QThreadPool::globalInstance(), [this, toExtract, toDecomp, toCopy]()
+        {
+            return extractMods(toExtract, toDecomp, toCopy);
+        });
         connect(&m_modExtractFutureWatcher, &QFutureWatcher<QStringList>::finished, this, &PackInstallTask::onModsExtracted);
         connect(&m_modExtractFutureWatcher, &QFutureWatcher<QStringList>::canceled, this, [&]()
         {
@@ -704,7 +718,7 @@ bool PackInstallTask::extractMods(
         QString folderToExtract = "";
         if(mod.type == ModType::Extract) {
             folderToExtract = mod.extractFolder;
-            folderToExtract.remove(QRegExp("^/"));
+            folderToExtract.remove(QRegularExpression("^/"));
         }
 
         qDebug() << "Extracting " + mod.file + " to " + extractToDir;

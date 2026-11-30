@@ -14,6 +14,7 @@
  */
 
 #include "InstanceView.h"
+#include <QtCompatWidgets.h>
 
 #include <QPainter>
 #include <QApplication>
@@ -479,7 +480,7 @@ void InstanceView::mouseReleaseEvent(QMouseEvent *event)
         {
             emit clicked(index);
         }
-        QStyleOptionViewItem option = viewOptions();
+        QStyleOptionViewItem option = QtCompat::viewOptions(this);
         if (m_pressedAlreadySelected)
         {
             option.state |= QStyle::State_Selected;
@@ -515,7 +516,7 @@ void InstanceView::mouseDoubleClickEvent(QMouseEvent *event)
     QPersistentModelIndex persistent = index;
     emit doubleClicked(persistent);
 
-    QStyleOptionViewItem option = viewOptions();
+    QStyleOptionViewItem option = QtCompat::viewOptions(this);
     if ((model()->flags(index) & Qt::ItemIsEnabled) && !style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick, &option, this))
     {
         emit activated(index);
@@ -554,7 +555,7 @@ void InstanceView::paintEvent(QPaintEvent *event)
         }
     }
 
-    QStyleOptionViewItem option(viewOptions());
+    QStyleOptionViewItem option(QtCompat::viewOptions(this));
     option.widget = this;
 
     int wpWidth = viewport()->width();
@@ -799,7 +800,7 @@ QRect InstanceView::geometryRect(const QModelIndex &index) const
     QRect out;
     out.setTop(cat->verticalPosition() + cat->headerHeight() + 5 + cat->rowTopOf(index));
     out.setLeft(m_spacing + x * (itemWidth() + m_spacing));
-    out.setSize(itemDelegate()->sizeHint(viewOptions(), index));
+    out.setSize(itemDelegate()->sizeHint(QtCompat::viewOptions(this), index));
     geometryCache.insert(row, new QRect(out));
     return out;
 }
@@ -846,7 +847,7 @@ QPixmap InstanceView::renderToPixmap(const QModelIndexList &indices, QRect *r) c
     QPixmap pixmap(r->size());
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
-    QStyleOptionViewItem option = viewOptions();
+    QStyleOptionViewItem option = QtCompat::viewOptions(this);
     option.state |= QStyle::State_Selected;
     for (int j = 0; j < paintPairs.count(); ++j)
     {
@@ -881,7 +882,7 @@ QPair<VisualGroup *, VisualGroup::HitResults> InstanceView::rowDropPos(const QPo
 {
     VisualGroup::HitResults hitresult;
     auto group = categoryAt(pos + offset(), hitresult);
-    return qMakePair<VisualGroup*, int>(group, hitresult);
+    return qMakePair(group, hitresult);
 }
 
 QPoint InstanceView::offset() const

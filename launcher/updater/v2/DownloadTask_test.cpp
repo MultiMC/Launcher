@@ -30,14 +30,20 @@ void writeFile(const QString &path, const QByteArray &data)
 {
     FS::ensureFilePathExists(path);
     QFile file(path);
-    file.open(QFile::WriteOnly);
+    if (!file.open(QFile::WriteOnly))
+    {
+        qFatal("Cannot open %s", qPrintable(file.fileName()));
+    }
     file.write(data);
 }
 
 QByteArray readFile(const QString &path)
 {
     QFile file(path);
-    file.open(QFile::ReadOnly);
+    if (!file.open(QFile::ReadOnly))
+    {
+        qFatal("Cannot open %s", qPrintable(file.fileName()));
+    }
     return file.readAll();
 }
 

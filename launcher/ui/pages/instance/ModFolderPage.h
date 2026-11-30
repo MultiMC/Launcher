@@ -24,6 +24,7 @@
 #include <Application.h>
 
 class ModFolderModel;
+class ModSortProxy;
 namespace Ui
 {
 class ModFolderPage;
@@ -81,7 +82,7 @@ protected:
 protected:
     Ui::ModFolderPage *ui = nullptr;
     std::shared_ptr<ModFolderModel> m_mods;
-    QSortFilterProxyModel *m_filterModel = nullptr;
+    ModSortProxy *m_filterModel = nullptr;
     QString m_iconName;
     QString m_id;
     QString m_displayName;

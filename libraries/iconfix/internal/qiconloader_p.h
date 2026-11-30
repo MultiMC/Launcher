@@ -118,12 +118,15 @@ public:
     QIconEngine *clone() const;
     bool read(QDataStream &in);
     bool write(QDataStream &out) const;
+    QList<QSize> availableSizes(QIcon::Mode mode, QIcon::State state);
+    QList<QSize> availableSizes(QIcon::Mode mode, QIcon::State state) const;
+    QString iconName();
+    QString iconName() const;
 
 private:
     QString key() const;
     bool hasIcon() const;
     void ensureLoaded();
-    void virtual_hook(int id, void *data);
     QIconLoaderEngineEntry *entryForSize(const QSize &size);
     QIconLoaderEngineFixed(const QIconLoaderEngineFixed &other);
     QThemeIconEntries m_entries;

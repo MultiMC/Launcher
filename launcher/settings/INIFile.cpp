@@ -29,7 +29,7 @@ INIFile::INIFile()
 QString INIFile::unescape(QString orig)
 {
     QString out;
-    QChar prev = 0;
+    QChar prev;
     for(auto c: orig)
     {
         if(prev == '\\')
@@ -42,7 +42,7 @@ QString INIFile::unescape(QString orig)
                 out += '#';
             else
                 out += c;
-            prev = 0;
+            prev = QChar();
         }
         else
         {
@@ -52,7 +52,7 @@ QString INIFile::unescape(QString orig)
                 continue;
             }
             out += c;
-            prev = 0;
+            prev = QChar();
         }
     }
     return out;
@@ -116,10 +116,7 @@ bool INIFile::loadFile(QString fileName)
 
 bool INIFile::loadFile(QByteArray file)
 {
-    QTextStream in(file);
-    in.setCodec("UTF-8");
-
-    QStringList lines = in.readAll().split('\n');
+    QStringList lines = QString::fromUtf8(file).split('\n');
     for (int i = 0; i < lines.count(); i++)
     {
         QString &lineRaw = lines[i];

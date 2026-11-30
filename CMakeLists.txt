@@ -52,10 +52,26 @@ set(CMAKE_JAVA_TARGET_OUTPUT_DIR ${PROJECT_BINARY_DIR}/jars)
 ######## Set compiler flags ########
 set(CMAKE_CXX_STANDARD_REQUIRED true)
 set(CMAKE_C_STANDARD_REQUIRED true)
-set(CMAKE_CXX_STANDARD 11)
+# The major version of Qt to build with. Qt 6 needs C++17; the Qt 5 builds stay on C++11,
+# which is what their oldest compiler has, so the code is written in C++11.
+set(Launcher_QT_VERSION_MAJOR "5" CACHE STRING "The major version of Qt to build with: 5 or 6")
+if(Launcher_QT_VERSION_MAJOR STREQUAL "5")
+    set(CMAKE_CXX_STANDARD 11)
+elseif(Launcher_QT_VERSION_MAJOR STREQUAL "6")
+    set(CMAKE_CXX_STANDARD 17)
+else()
+    message(FATAL_ERROR "Launcher_QT_VERSION_MAJOR must be 5 or 6, not '${Launcher_QT_VERSION_MAJOR}'")
+endif()
+# The name of the Qt package and of its targets' namespace: ${Launcher_QT}::Core
+set(Launcher_QT "Qt${Launcher_QT_VERSION_MAJOR}")
 set(CMAKE_C_STANDARD 11)
 include(GenerateExportHeader)
-set(CMAKE_CXX_FLAGS " -Wall -pedantic -Wno-deprecated-declarations -D_GLIBCXX_USE_CXX11_ABI=0 -fstack-protector-strong --param=ssp-buffer-size=4 ${CMAKE_CXX_FLAGS}")
+set(CMAKE_CXX_FLAGS " -Wall -pedantic -Wno-deprecated-declarations -fstack-protector-strong --param=ssp-buffer-size=4 ${CMAKE_CXX_FLAGS}")
+# The Qt 5 builds use libstdc++'s old string ABI, for the old systems they run on. Qt 6 has
+# std::string in its exported functions, so a Qt 6 build has to use the ABI its Qt was built with.
+if(Launcher_QT_VERSION_MAJOR STREQUAL "5")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -D_GLIBCXX_USE_CXX11_ABI=0")
+endif()
 set(CMAKE_CXX_FLAGS_RELEASE " -O3 -D_FORTIFY_SOURCE=2 ${CMAKE_CXX_FLAGS_RELEASE}")
 if(UNIX AND APPLE)
     set(CMAKE_CXX_FLAGS " -stdlib=libc++ ${CMAKE_CXX_FLAGS}")
@@ -67,6 +83,15 @@ if(MINGW)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mstack-protector-guard=global")
 endif()
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -Werror -Werror=return-type -O0")
+
+# GCC 16 warns when a type is still incomplete where a template first asks about it and is
+# defined later. Qt 6's moc output asks that about every type in a signal or slot, and is made
+# to cope with the incomplete ones, so this stays a warning.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag("-Wsfinae-incomplete" Launcher_HAS_WSFINAE_INCOMPLETE)
+if(Launcher_HAS_WSFINAE_INCOMPLETE)
+    set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -Wno-error=sfinae-incomplete")
+endif()
 
 # Fix build with Qt 5.13
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DQT_NO_DEPRECATED_WARNINGS=Y")
@@ -167,20 +192,20 @@ add_custom_target(tcversion echo "\\#\\#teamcity[setParameter name=\\'env.LAUNCH
 ################################ 3rd Party Libs ################################
 
 # Find the required Qt parts
-find_package(Qt5Core REQUIRED)
-find_package(Qt5Widgets REQUIRED)
-find_package(Qt5Concurrent REQUIRED)
-find_package(Qt5Network REQUIRED)
-find_package(Qt5Test REQUIRED)
-find_package(Qt5Xml REQUIRED)
+find_package(${Launcher_QT} COMPONENTS Core REQUIRED)
+find_package(${Launcher_QT} COMPONENTS Widgets REQUIRED)
+find_package(${Launcher_QT} COMPONENTS Concurrent REQUIRED)
+find_package(${Launcher_QT} COMPONENTS Network REQUIRED)
+find_package(${Launcher_QT} COMPONENTS Test REQUIRED)
+find_package(${Launcher_QT} COMPONENTS Xml REQUIRED)
 
-# The Qt5 cmake files don't provide its install paths, so ask qmake.
+# Qt's cmake files don't provide its install paths in the same way in Qt 5 and 6, so ask qmake.
 include(QMakeQuery)
 query_qmake(QUERY QT_INSTALL_PLUGINS RESULT QT_PLUGINS_DIR)
 query_qmake(QUERY QT_INSTALL_LIBS RESULT QT_LIBS_DIR)
 query_qmake(QUERY QT_INSTALL_LIBEXECS RESULT QT_LIBEXECS_DIR)
 
-if (Qt5_POSITION_INDEPENDENT_CODE)
+if (${Launcher_QT}_POSITION_INDEPENDENT_CODE)
     SET(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
@@ -314,13 +339,14 @@ set(NBT_NAME Launcher_nbt++)
 set(NBT_DEST_DIR ${LIBRARY_DEST_DIR})
 add_subdirectory(libraries/libnbtplusplus)
 
+add_subdirectory(libraries/qtcompat) # what differs between the Qt versions we build with
 add_subdirectory(libraries/systeminfo) # system information library
 add_subdirectory(libraries/hoedown) # markdown parser
 add_subdirectory(libraries/launcher) # java based launcher part for Minecraft
 add_subdirectory(libraries/javacheck) # java compatibility checker
 add_subdirectory(libraries/xz-embedded) # xz compression
 add_subdirectory(libraries/qrcode) # library for generating QR codes
-add_subdirectory(libraries/quazip) # zip manipulation library
+add_subdirectory(libraries/launcher_quazip) # zip manipulation library: quazip (libraries/quazip), built our way
 add_subdirectory(libraries/iconfix) # fork of Qt's QIcon loader
 add_subdirectory(libraries/LocalPeer) # fork of a library from Qt solutions
 add_subdirectory(libraries/classparser) # java class file parser

@@ -16,14 +16,13 @@
 #include <quazip.h>
 #include <quazipdir.h>
 #include <quazipfile.h>
-#include <JlCompress.h>
 #include "MMCZip.h"
 #include "FileSystem.h"
 
 #include <QDebug>
 
 // ours
-bool MMCZip::mergeZipFiles(QuaZip *into, QFileInfo from, QSet<QString> &contained, const JlCompress::FilterFunction filter)
+bool MMCZip::mergeZipFiles(QuaZip *into, QFileInfo from, QSet<QString> &contained, const ZipFiles::FilterFunction filter)
 {
     QuaZip modZip(from.filePath());
     modZip.open(QuaZip::mdUnzip);
@@ -61,7 +60,7 @@ bool MMCZip::mergeZipFiles(QuaZip *into, QFileInfo from, QSet<QString> &containe
             fileInsideMod.close();
             return false;
         }
-        if (!JlCompress::copyData(fileInsideMod, zipOutFile))
+        if (!ZipFiles::copyData(fileInsideMod, zipOutFile))
         {
             zipOutFile.close();
             fileInsideMod.close();
@@ -111,7 +110,7 @@ bool MMCZip::createModdedJar(QString sourceJarPath, QString targetJarPath, const
         {
             // FIXME: buggy - does not work with addedFiles
             auto filename = mod.filename();
-            if (!JlCompress::compressFile(&zipOut, filename.absoluteFilePath(), filename.fileName()))
+            if (!ZipFiles::compressFile(&zipOut, filename.absoluteFilePath(), filename.fileName()))
             {
                 zipOut.close();
                 QFile::remove(targetJarPath);
@@ -128,7 +127,7 @@ bool MMCZip::createModdedJar(QString sourceJarPath, QString targetJarPath, const
             QDir dir(what_to_zip);
             dir.cdUp();
             QString parent_dir = dir.absolutePath();
-            if (!JlCompress::compressSubDir(&zipOut, what_to_zip, parent_dir, addedFiles))
+            if (!ZipFiles::compressSubDir(&zipOut, what_to_zip, parent_dir, addedFiles))
             {
                 zipOut.close();
                 QFile::remove(targetJarPath);
@@ -242,19 +241,19 @@ nonstd::optional<QStringList> MMCZip::extractSubDir(QuaZip *zip, const QString &
         if(!inside)
         {
             qWarning() << "Refusing to extract" << zip->getZipName() << "- the entry" << name << "points outside of" << target;
-            JlCompress::removeFile(extracted);
+            ZipFiles::removeFiles(extracted);
             return nonstd::nullopt;
         }
         QString absFilePath = *inside;
-        // folders keep their slash, so JlCompress makes them a folder
+        // folders keep their slash, so they are made a folder
         if(name.isEmpty() || name.endsWith('/'))
         {
             absFilePath += "/";
         }
-        if (!JlCompress::extractFile(zip, "", absFilePath))
+        if (!ZipFiles::extractFile(zip, "", absFilePath))
         {
             qWarning() << "Failed to extract file" << name << "to" << absFilePath;
-            JlCompress::removeFile(extracted);
+            ZipFiles::removeFiles(extracted);
             return nonstd::nullopt;
         }
         extracted.append(absFilePath);
@@ -269,7 +268,7 @@ nonstd::optional<QStringList> MMCZip::extractSubDirLimited(QuaZip *zip, const QS
     QDir directory(target);
     QStringList extracted;
     auto fail = [&extracted]() {
-        JlCompress::removeFile(extracted);
+        ZipFiles::removeFiles(extracted);
         return nonstd::nullopt;
     };
 
@@ -361,7 +360,7 @@ nonstd::optional<QStringList> MMCZip::extractSubDirLimited(QuaZip *zip, const QS
 
 bool MMCZip::extractRelFile(QuaZip *zip, const QString &file, const QString &target)
 {
-    return JlCompress::extractFile(zip, file, target);
+    return ZipFiles::extractFile(zip, file, target);
 }
 
 // ours

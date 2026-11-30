@@ -1,4 +1,5 @@
 #include "PasteUpload.h"
+#include <QtCompatNetwork.h>
 #include "BuildConfig.h"
 #include "Application.h"
 
@@ -47,7 +48,7 @@ void PasteUpload::executeTask()
     m_reply = std::shared_ptr<QNetworkReply>(rep);
     setStatus(tr("Uploading to paste.ee"));
     connect(rep, &QNetworkReply::uploadProgress, this, &Task::setProgress);
-    connect(rep, SIGNAL(error(QNetworkReply::NetworkError)), this, SLOT(downloadError(QNetworkReply::NetworkError)));
+    QtCompat::connectReplyError(rep, this, SLOT(downloadError(QNetworkReply::NetworkError)));
     connect(rep, SIGNAL(finished()), this, SLOT(downloadFinished()));
 }
 

@@ -88,7 +88,13 @@ void PackInstallTask::unzip()
         return;
     }
 
-    m_extractFuture = QtConcurrent::run(QThreadPool::globalInstance(), MMCZip::extractDir, archivePath, extractDir.absolutePath() + "/unzip");
+    // a lambda: QtConcurrent::run() takes functions and their arguments differently in Qt 5 and 6
+    const QString archive = archivePath;
+    const QString extractTarget = extractDir.absolutePath() + "/unzip";
+    m_extractFuture = QtConcurrent::run(QThreadPool::globalInstance(), [archive, extractTarget]()
+    {
+        return MMCZip::extractDir(archive, extractTarget);
+    });
     connect(&m_extractFutureWatcher, &QFutureWatcher<QStringList>::finished, this, &PackInstallTask::onUnzipFinished);
     connect(&m_extractFutureWatcher, &QFutureWatcher<QStringList>::canceled, this, &PackInstallTask::onUnzipCanceled);
     m_extractFutureWatcher.setFuture(m_extractFuture);
@@ -137,7 +143,10 @@ void PackInstallTask::install()
     QDir jarmodDir = QDir(m_stagingPath + "/unzip/instMods");
     if(packJson.exists())
     {
-        packJson.open(QIODevice::ReadOnly | QIODevice::Text);
+        if (!packJson.open(QIODevice::ReadOnly | QIODevice::Text))
+        {
+            qWarning() << "Cannot open" << packJson.fileName() << ":" << packJson.errorString();
+        }
         QJsonDocument doc = QJsonDocument::fromJson(packJson.readAll());
         packJson.close();
 

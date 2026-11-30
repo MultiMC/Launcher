@@ -53,6 +53,13 @@ public:
     {
     }
 
+    // The text a mod's name, description or one of its authors has to contain
+    void setFilterText(const QString &text)
+    {
+        m_filterText = text;
+        invalidateFilter();
+    }
+
 protected:
     bool filterAcceptsRow(int source_row, const QModelIndex & source_parent) const override {
         ModFolderModel *model = qobject_cast<ModFolderModel *>(sourceModel());
@@ -60,14 +67,14 @@ protected:
             return false;
         }
         const auto &mod = model->at(source_row);
-        if(mod.name().contains(filterRegExp())) {
+        if(mod.name().contains(m_filterText, Qt::CaseInsensitive)) {
             return true;
         }
-        if(mod.description().contains(filterRegExp())) {
+        if(mod.description().contains(m_filterText, Qt::CaseInsensitive)) {
             return true;
         }
         for(auto & author: mod.authors()) {
-            if (author.contains(filterRegExp())) {
+            if (author.contains(m_filterText, Qt::CaseInsensitive)) {
                 return true;
             }
         }
@@ -126,6 +133,9 @@ protected:
             }
         }
     }
+
+private:
+    QString m_filterText;
 };
 
 ModFolderPage::ModFolderPage(
@@ -153,7 +163,6 @@ ModFolderPage::ModFolderPage(
     m_fileSelectionFilter = "%1 (*.zip *.jar)";
     m_filterModel = new ModSortProxy(this);
     m_filterModel->setDynamicSortFilter(true);
-    m_filterModel->setFilterCaseSensitivity(Qt::CaseInsensitive);
     m_filterModel->setSortCaseSensitivity(Qt::CaseInsensitive);
     m_filterModel->setSourceModel(m_mods.get());
     m_filterModel->setFilterKeyColumn(-1);
@@ -206,7 +215,7 @@ void ModFolderPage::closedImpl()
 void ModFolderPage::on_filterTextChanged(const QString& newContents)
 {
     m_viewFilter = newContents;
-    m_filterModel->setFilterFixedString(m_viewFilter);
+    m_filterModel->setFilterText(m_viewFilter);
 }
 
 

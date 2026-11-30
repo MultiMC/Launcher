@@ -14,6 +14,7 @@
  */
 
 #include "Application.h"
+#include <QtCompat.h>
 #include "ui/GuiUtil.h"
 #include "NewInstanceDialog.h"
 #include "ui_NewInstanceDialog.h"
@@ -55,8 +56,8 @@ NewInstanceDialog::NewInstanceDialog(const QString & initialGroup, const QString
     InstIconKey = "default";
     ui->iconButton->setIcon(IconUtils::fittedIcon(APPLICATION->icons()->getIcon(InstIconKey)));
 
-    auto groups = APPLICATION->instances()->getGroups().toSet();
-    auto groupList = QStringList(groups.toList());
+    auto groups = QtCompat::toSet(APPLICATION->instances()->getGroups());
+    auto groupList = QStringList(QtCompat::toList(groups));
     groupList.sort(Qt::CaseInsensitive);
     groupList.removeOne("");
     groupList.push_front(initialGroup);

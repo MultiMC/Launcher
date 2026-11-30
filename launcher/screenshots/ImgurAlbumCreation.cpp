@@ -1,4 +1,5 @@
 #include "ImgurAlbumCreation.h"
+#include <QtCompatNetwork.h>
 
 #include <QNetworkRequest>
 #include <QJsonDocument>
@@ -38,7 +39,7 @@ void ImgurAlbumCreation::startImpl()
     m_reply.reset(rep);
     connect(rep, &QNetworkReply::uploadProgress, this, &ImgurAlbumCreation::downloadProgress);
     connect(rep, &QNetworkReply::finished, this, &ImgurAlbumCreation::downloadFinished);
-    connect(rep, SIGNAL(error(QNetworkReply::NetworkError)), SLOT(downloadError(QNetworkReply::NetworkError)));
+    QtCompat::connectReplyError(rep, this, SLOT(downloadError(QNetworkReply::NetworkError)));
 }
 void ImgurAlbumCreation::downloadError(QNetworkReply::NetworkError error)
 {

@@ -1,4 +1,5 @@
 #include "OneSixVersionFormat.h"
+#include <QtCompat.h>
 #include <Json.h>
 #include "minecraft/ParseUtils.h"
 #include <minecraft/MojangVersionFormat.h>
@@ -272,7 +273,7 @@ QJsonDocument OneSixVersionFormat::versionFileToJson(const VersionFilePtr &patch
     }
     writeString(root, "appletClass", patch->appletClass);
     writeStringList(root, "+tweakers", patch->addTweakers);
-    writeStringList(root, "+traits", patch->traits.toList());
+    writeStringList(root, "+traits", QtCompat::toList(patch->traits));
     if (!patch->libraries.isEmpty())
     {
         QJsonArray array;

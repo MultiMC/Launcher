@@ -5,6 +5,7 @@
  */
 
 #include "ElidedLabel.h"
+#include <QtCompatWidgets.h>
 
 #include <QPainter>
 #include <QStyle>
@@ -13,7 +14,7 @@ QSize ElidedLabel::minimumSizeHint() const
 {
     // room for the "…" alone; the height stays a label's
     const int margins = 2 * (frameWidth() + margin());
-    return QSize(fontMetrics().width(QStringLiteral("…")) + margins, QLabel::minimumSizeHint().height());
+    return QSize(QtCompat::textWidth(fontMetrics(), QStringLiteral("…")) + margins, QLabel::minimumSizeHint().height());
 }
 
 void ElidedLabel::paintEvent(QPaintEvent *)

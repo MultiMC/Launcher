@@ -69,7 +69,8 @@ ThemeSelectionWidget::ThemeSelectionWidget(QWidget *parent) : QWidget(parent)
     styleLayout->addWidget(m_native);
     styleLayout->addStretch(1);
     choices->addRow(m_styleLabel, m_styleRow);
-    connect(m_styleGroup, static_cast<void (QButtonGroup::*)(int)>(&QButtonGroup::buttonClicked), this, [this](int id) {
+    connect(m_styleGroup, static_cast<void (QButtonGroup::*)(QAbstractButton *)>(&QButtonGroup::buttonClicked), this, [this](QAbstractButton *button) {
+        const int id = m_styleGroup->id(button);
         m_choice.style = ThemeManager::Style(id);
         userChanged();
     });
@@ -94,7 +95,8 @@ ThemeSelectionWidget::ThemeSelectionWidget(QWidget *parent) : QWidget(parent)
     m_customAccent = accentButton(ThemeManager::AccentSource::Custom);
     accentLayout->addStretch(1);
     choices->addRow(m_accentLabel, m_accentRow);
-    connect(m_accentGroup, static_cast<void (QButtonGroup::*)(int)>(&QButtonGroup::buttonClicked), this, [this](int id) {
+    connect(m_accentGroup, static_cast<void (QButtonGroup::*)(QAbstractButton *)>(&QButtonGroup::buttonClicked), this, [this](QAbstractButton *button) {
+        const int id = m_accentGroup->id(button);
         const auto source = ThemeManager::AccentSource(id);
         // Custom is a colour to choose, every time it is clicked
         if(source == ThemeManager::AccentSource::Custom)

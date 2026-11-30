@@ -29,7 +29,10 @@ inline QString path(const QString &tree)
 inline QByteArray read(const QString &tree, const QString &name)
 {
     QFile file(QDir(path(tree)).absoluteFilePath("updater/" + name));
-    file.open(QFile::ReadOnly);
+    if (!file.open(QFile::ReadOnly))
+    {
+        qFatal("Cannot open %s", qPrintable(file.fileName()));
+    }
     return file.readAll();
 }
 

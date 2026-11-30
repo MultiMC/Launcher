@@ -96,7 +96,10 @@ MetaEntryPtr HttpMetaCache::resolveEntry(QString base, QString resource_path, QS
     if (file_last_changed != entry->local_changed_timestamp)
     {
         QFile input(real_path);
-        input.open(QIODevice::ReadOnly);
+        if (!input.open(QIODevice::ReadOnly))
+        {
+            qWarning() << "Cannot open" << input.fileName() << ":" << input.errorString();
+        }
         QString md5sum = QCryptographicHash::hash(input.readAll(), QCryptographicHash::Md5)
                              .toHex()
                              .constData();

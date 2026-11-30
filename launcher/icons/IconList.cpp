@@ -14,6 +14,7 @@
  */
 
 #include "IconList.h"
+#include <QtCompat.h>
 #include "IconUtils.h"
 #include <FileSystem.h>
 #include <QMap>
@@ -46,7 +47,7 @@ IconList::IconList(const QStringList &builtinPaths, QString path, QObject *paren
             builtinNames.insert(file_info.baseName());
         }
     }
-    QStringList builtinList = builtinNames.toList();
+    QStringList builtinList = QtCompat::toList(builtinNames);
     builtinList.sort();
     for(auto & builtinName : builtinList)
     {
@@ -83,7 +84,7 @@ void IconList::directoryChanged(const QString &path)
         QString &foo = (*it);
         foo = m_dir.filePath(foo);
     }
-    auto new_set = new_list.toSet();
+    auto new_set = QtCompat::toSet(new_list);
     QList<QString> current_list;
     for (auto &it : icons)
     {
@@ -91,7 +92,7 @@ void IconList::directoryChanged(const QString &path)
             continue;
         current_list.push_back(it.m_images[IconType::FileBased].filename);
     }
-    QSet<QString> current_set = current_list.toSet();
+    QSet<QString> current_set = QtCompat::toSet(current_list);
 
     QSet<QString> to_remove = current_set;
     to_remove -= new_set;

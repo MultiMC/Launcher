@@ -1,6 +1,6 @@
 project(systeminfo)
 
-find_package(Qt5Core)
+find_package(${Launcher_QT} COMPONENTS Core REQUIRED)
 
 set(systeminfo_SOURCES
     include/sys.h
@@ -22,7 +22,7 @@ elseif (UNIX)
 endif()
 
 add_library(systeminfo STATIC ${systeminfo_SOURCES})
-target_link_libraries(systeminfo Qt5::Core Qt5::Gui Qt5::Network)
+target_link_libraries(systeminfo ${Launcher_QT}::Core ${Launcher_QT}::Gui ${Launcher_QT}::Network QtCompat)
 target_include_directories(systeminfo PUBLIC ${systeminfo_INCLUDE_DIRS})
 
 include (UnitTest)

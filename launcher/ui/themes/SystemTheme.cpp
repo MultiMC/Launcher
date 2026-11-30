@@ -1,4 +1,5 @@
 #include "SystemTheme.h"
+#include <QtCompatWidgets.h>
 #include "SystemAppearance.h"
 #include "BrightTheme.h"
 #include "DarkTheme.h"
@@ -20,7 +21,7 @@ QString SystemTheme::name()
 QPalette SystemTheme::palette()
 {
     QPalette p = m_system->palette();
-    if (p.resolve() == 0)
+    if (QtCompat::paletteRoles(p) == 0)
     {
         p = m_system->isDark() ? DarkTheme::colors() : BrightTheme::colors();
     }

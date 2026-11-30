@@ -5,6 +5,7 @@
  */
 
 #include "ReuseInfo.h"
+#include <QtCompat.h>
 
 #include <QFile>
 #include <QRegularExpression>
@@ -18,7 +19,7 @@ ReuseInfo ReuseInfo::read(const QString &file)
     if (!licenseFile.open(QIODevice::ReadOnly | QIODevice::Text))
         return info;
     QTextStream in(&licenseFile);
-    in.setCodec("UTF-8");
+    QtCompat::setUtf8(in);
     while (!in.atEnd())
     {
         const QString line = in.readLine().trimmed();

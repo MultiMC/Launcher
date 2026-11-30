@@ -14,6 +14,7 @@
  */
 
 #include "WorldList.h"
+#include <QtCompat.h>
 #include <FileSystem.h>
 #include <QMimeData>
 #include <QUrl>
@@ -197,7 +198,7 @@ QVariant WorldList::data(const QModelIndex &index, int role) const
     }
     case SeedRole:
     {
-        return qVariantFromValue<qlonglong>(world.seed());
+        return QVariant::fromValue<qlonglong>(world.seed());
     }
     case NameRole:
     {
@@ -274,7 +275,7 @@ public:
     }
 
 protected:
-    QVariant retrieveData(const QString &mimetype, QVariant::Type type) const
+    QVariant retrieveData(const QString &mimetype, QtCompat::MimeDataType type) const override
     {
         QList<QUrl> urls;
         for(auto &world: m_worlds)

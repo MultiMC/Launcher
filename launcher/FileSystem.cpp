@@ -420,7 +420,11 @@ bool createShortCut(QString location, QString dest, QStringList args, QString na
     location = PathCombine(location, name + ".desktop");
 
     QFile f(location);
-    f.open(QIODevice::WriteOnly | QIODevice::Text);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Text))
+    {
+        qWarning() << "Cannot open" << f.fileName() << ":" << f.errorString();
+        return false;
+    }
     QTextStream stream(&f);
 
     QString argstring;

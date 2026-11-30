@@ -1,4 +1,5 @@
 #include "ImgurUpload.h"
+#include <QtCompatNetwork.h>
 #include "BuildConfig.h"
 
 #include <QNetworkRequest>
@@ -52,8 +53,7 @@ void ImgurUpload::startImpl()
     m_reply.reset(rep);
     connect(rep, &QNetworkReply::uploadProgress, this, &ImgurUpload::downloadProgress);
     connect(rep, &QNetworkReply::finished, this, &ImgurUpload::downloadFinished);
-    connect(rep, SIGNAL(error(QNetworkReply::NetworkError)),
-            SLOT(downloadError(QNetworkReply::NetworkError)));
+    QtCompat::connectReplyError(rep, this, SLOT(downloadError(QNetworkReply::NetworkError)));
 }
 void ImgurUpload::downloadError(QNetworkReply::NetworkError error)
 {

@@ -91,7 +91,7 @@ void InstallController::installUpdates()
     auto args = qApp->arguments();
     args.removeFirst();
 
-    // on old Windows, do insane things... no error checking here, this is just to have something.
+    // on old Windows, do insane things... little error checking here, this is just to have something.
     if(useXPHack)
     {
         QString script;
@@ -112,10 +112,17 @@ void InstallController::installUpdates()
         FS::ensureFolderPathExists(m_backupDir);
         QString scriptPath = FS::PathCombine(m_root, "update", "update.vbs");
 
-        // we save it
+        // we save it. Without the whole script there is nothing to finish the update with,
+        // and running a missing or cut-off one would leave the old .exe on new files.
+        const QByteArray scriptData = script.toLocal8Bit().replace("\n", "\r\n");
         QFile scriptFile(scriptPath);
-        scriptFile.open(QIODevice::WriteOnly);
-        scriptFile.write(script.toLocal8Bit().replace("\n", "\r\n"));
+        if (!scriptFile.open(QIODevice::WriteOnly) || scriptFile.write(scriptData) != scriptData.size() || !scriptFile.flush())
+        {
+            qWarning() << "Cannot write" << scriptFile.fileName() << ":" << scriptFile.errorString();
+            scriptFile.close();
+            fail(QObject::tr("Couldn't write the script that finishes the update:\n%1\nChanges will be reverted.").arg(scriptPath), false);
+            return;
+        }
         scriptFile.close();
 
         // we run it

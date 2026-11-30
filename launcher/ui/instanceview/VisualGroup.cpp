@@ -14,6 +14,7 @@
  */
 
 #include "VisualGroup.h"
+#include <QtCompatWidgets.h>
 
 #include <QModelIndex>
 #include <QPainter>
@@ -55,7 +56,7 @@ void VisualGroup::update()
             positionInRow = 0;
             maxRowHeight = 0;
         }
-        auto itemHeight = view->itemDelegate()->sizeHint(view->viewOptions(), item).height();
+        auto itemHeight = view->itemDelegate()->sizeHint(QtCompat::viewOptions(view), item).height();
         if(itemHeight > maxRowHeight)
         {
             maxRowHeight = itemHeight;

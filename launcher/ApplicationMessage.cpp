@@ -1,10 +1,17 @@
 #include "ApplicationMessage.h"
+#include <QtCompat.h>
 
 #include <QJsonDocument>
 #include <QJsonObject>
 
 void ApplicationMessage::parse(const QByteArray & input) {
-    auto doc = QJsonDocument::fromBinaryData(input);
+    // Text since the Qt 6 port; Qt's binary format as a fallback, for a message from a build
+    // older than that (Qt 6 can't read it)
+    auto doc = QJsonDocument::fromJson(input);
+    if (doc.isNull())
+    {
+        doc = QtCompat::fromBinaryJson(input);
+    }
     auto root = doc.object();
 
     command = root.value("command").toString();
@@ -27,5 +34,5 @@ QByteArray ApplicationMessage::serialize() {
 
     QJsonDocument out;
     out.setObject(root);
-    return out.toBinaryData();
+    return out.toJson(QJsonDocument::Compact);
 }

@@ -51,3 +51,8 @@ QIconEngine *FittedIconEngine::clone() const
 {
     return new FittedIconEngine(*this);
 }
+
+QList<QSize> FittedIconEngine::availableSizes(QIcon::Mode mode, QIcon::State state)
+{
+    return const_cast<const FittedIconEngine *>(this)->availableSizes(mode, state);
+}

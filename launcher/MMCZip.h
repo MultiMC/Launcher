@@ -21,7 +21,12 @@
 #include "minecraft/mod/Mod.h"
 #include <functional>
 
-#include <JlCompress.h>
+#include <quazip.h>
+#include <quazipdir.h>
+#include <quazipfile.h>
+#include <quazipfileinfo.h>
+#include <quazipnewinfo.h>
+#include "ZipFiles.h"
 #include <nonstd/optional>
 
 namespace MMCZip
@@ -31,7 +36,7 @@ namespace MMCZip
      * Merge two zip files, using a filter function
      */
     bool mergeZipFiles(QuaZip *into, QFileInfo from, QSet<QString> &contained,
-                                            const JlCompress::FilterFunction filter = nullptr);
+                                            const ZipFiles::FilterFunction filter = nullptr);
 
     /**
      * take a source jar, add mods to it, resulting in target jar

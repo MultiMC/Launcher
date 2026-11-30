@@ -6,6 +6,7 @@
  */
 
 #include <QJsonArray>
+#include <QtCompatNetwork.h>
 #include <QJsonDocument>
 #include "ModrinthHashLookupRequest.h"
 #include "BuildConfig.h"
@@ -43,7 +44,7 @@ void HashLookupRequest::startImpl()
     m_reply.reset(rep);
     connect(rep, &QNetworkReply::uploadProgress, this, &HashLookupRequest::downloadProgress);
     connect(rep, &QNetworkReply::finished, this, &HashLookupRequest::downloadFinished);
-    connect(rep, SIGNAL(error(QNetworkReply::NetworkError)), SLOT(downloadError(QNetworkReply::NetworkError)));
+    QtCompat::connectReplyError(rep, this, SLOT(downloadError(QNetworkReply::NetworkError)));
 }
 
 void HashLookupRequest::downloadError(QNetworkReply::NetworkError error)

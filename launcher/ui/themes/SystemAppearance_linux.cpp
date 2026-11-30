@@ -5,6 +5,7 @@
  */
 
 #include "SystemAppearance.h"
+#include <QtCompatWidgets.h>
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -133,7 +134,7 @@ QMap<QString, QMap<QString, QColor>> readKdeColors(const QString &path)
 QPalette kdePalette(const QMap<QString, QMap<QString, QColor>> &scheme)
 {
     QPalette none;
-    none.resolve(0);
+    QtCompat::clearPaletteRoles(none);
     const QColor window = scheme.value("Window").value("BackgroundNormal");
     if (!window.isValid())
         return none;
@@ -167,7 +168,7 @@ QPalette readPalette()
     if (!onKde())
     {
         QPalette none;
-        none.resolve(0);
+        QtCompat::clearPaletteRoles(none);
         return none;
     }
     return kdePalette(readKdeColors(kdeGlobalsPath()));
@@ -187,7 +188,7 @@ public:
             watcher.addPath(kdeGlobalsPath());
             connect(&watcher, &QFileSystemWatcher::fileChanged, this, &Private::schemeMaybeChanged);
             connect(&watcher, &QFileSystemWatcher::directoryChanged, this, &Private::schemeMaybeChanged);
-            qDebug() << "KDE colour scheme:" << (palette.resolve() ? "read from" : "not in") << kdeGlobalsPath();
+            qDebug() << "KDE colour scheme:" << (QtCompat::paletteRoles(palette) ? "read from" : "not in") << kdeGlobalsPath();
         }
         qDebug().noquote() << "Portal: colour scheme"
                            << (mode == Mode::Unknown ? "unknown" : (mode == Mode::Dark ? "dark" : "bright"))
@@ -208,7 +209,7 @@ private slots:
         if (!watcher.files().contains(kdeGlobalsPath()) && QFileInfo::exists(kdeGlobalsPath()))
             watcher.addPath(kdeGlobalsPath());
         const QPalette now = readPalette();
-        if (now == palette && now.resolve() == palette.resolve())
+        if (now == palette && QtCompat::paletteRoles(now) == QtCompat::paletteRoles(palette))
             return;
         palette = now;
         emit q->changed();

@@ -14,6 +14,8 @@
  */
 
 #include "AboutDialog.h"
+#include <QDebug>
+#include <QtCompat.h>
 #include "ui_AboutDialog.h"
 #include <QIcon>
 #include "Application.h"
@@ -30,7 +32,6 @@ QString getCreditsHtml(QStringList patrons)
 {
     QString output;
     QTextStream stream(&output);
-    stream.setCodec(QTextCodec::codecForName("UTF-8"));
     stream << "<center>\n";
 
     stream << "<h3>" << QObject::tr("Original Author", "About Credits") << "</h3>\n";
@@ -66,7 +67,10 @@ QString getLicenseHtml()
 {
     HoeDown hoedown;
     QFile dataFile(":/documents/COPYING.md");
-    dataFile.open(QIODevice::ReadOnly);
+    if (!dataFile.open(QIODevice::ReadOnly))
+    {
+        qWarning() << "Cannot open" << dataFile.fileName() << ":" << dataFile.errorString();
+    }
     QString output = hoedown.process(dataFile.readAll());
     return output;
 }
@@ -135,7 +139,7 @@ void AboutDialog::patronListLoaded()
 {
     QString patronListStr(dataSink);
     dataSink.clear();
-    QString html = getCreditsHtml(patronListStr.split("\n", QString::SkipEmptyParts));
+    QString html = getCreditsHtml(patronListStr.split("\n", QtCompat::SkipEmptyParts));
     ui->creditsText->setHtml(html);
 }
 

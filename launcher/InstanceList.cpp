@@ -14,6 +14,7 @@
  */
 
 #include <QDir>
+#include <QtCompat.h>
 #include <QDirIterator>
 #include <QSet>
 #include <QFile>
@@ -133,7 +134,7 @@ QVariant InstanceList::data(const QModelIndex &index, int role) const
     {
     case InstancePointerRole:
     {
-        QVariant v = qVariantFromValue((void *)pdata);
+        QVariant v = QVariant::fromValue((void *)pdata);
         return v;
     }
     case InstanceIDRole:
@@ -249,7 +250,7 @@ void InstanceList::setInstanceGroup(const InstanceId& id, const GroupId& name)
 
 QStringList InstanceList::getGroups()
 {
-    return m_groupNameCache.toList();
+    return QtCompat::toList(m_groupNameCache);
 }
 
 void InstanceList::deleteGroup(const QString& name)
@@ -350,7 +351,7 @@ QList< InstanceId > InstanceList::discoverInstances()
         out.append(id);
         qDebug() << "Found instance ID" << id;
     }
-    instanceSet = out.toSet();
+    instanceSet = QtCompat::toSet(out);
     m_instancesProbed = true;
     return out;
 }

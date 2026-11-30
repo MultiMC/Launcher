@@ -14,6 +14,7 @@
  */
 
 #include "NetJob.h"
+#include <QtCompat.h>
 #include "Download.h"
 
 #include <QDebug>
@@ -182,10 +183,10 @@ bool NetJob::abort()
 {
     bool fullyAborted = true;
     // fail all waiting
-    m_failed.unite(m_todo.toSet());
+    m_failed.unite(QtCompat::toSet(m_todo));
     m_todo.clear();
     // abort active
-    auto toKill = m_doing.toList();
+    auto toKill = QtCompat::toList(m_doing);
     for(auto index: toKill)
     {
         auto part = downloads[index];

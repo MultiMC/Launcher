@@ -26,6 +26,8 @@ set(CORE_SOURCES
     NullInstance.h
     MMCZip.h
     MMCZip.cpp
+    ZipFiles.h
+    ZipFiles.cpp
     MMCStrings.h
     MMCStrings.cpp
 
@@ -470,7 +472,7 @@ add_executable(PackageManifest
 )
 target_link_libraries(PackageManifest
     Launcher_logic
-    Qt5::Test
+    ${Launcher_QT}::Test
 )
 target_include_directories(PackageManifest
     PRIVATE ../cmake/UnitTest/
@@ -1000,7 +1002,7 @@ elseif(APPLE)
     list(APPEND LAUNCHER_SOURCES MacOS.h ui/themes/TitleBar_mac.mm ui/themes/SystemAppearance_mac.mm)
 else()
     # the desktop portal, over D-Bus
-    find_package(Qt5DBus REQUIRED)
+    find_package(${Launcher_QT} COMPONENTS DBus REQUIRED)
     list(APPEND LAUNCHER_SOURCES ui/themes/TitleBar_other.cpp ui/themes/SystemAppearance_linux.cpp)
 endif()
 
@@ -1011,7 +1013,7 @@ else()
     list(APPEND LAUNCHER_SOURCES DesktopIntegration.h DesktopIntegration_other.cpp)
 endif()
 
-qt5_wrap_ui(LAUNCHER_UI
+set(LAUNCHER_UI_FILES
     ui/dialogs/AboutDialog.ui
     ui/dialogs/AccountsDialog.ui
     ui/dialogs/CopyInstanceDialog.ui
@@ -1058,7 +1060,7 @@ qt5_wrap_ui(LAUNCHER_UI
     ui/widgets/MCModInfoFrame.ui
 )
 
-qt5_add_resources(LAUNCHER_RESOURCES
+set(LAUNCHER_RESOURCE_FILES
     resources/backgrounds/backgrounds.qrc
     resources/multimc/multimc.qrc
     resources/pe_dark/pe_dark.qrc
@@ -1072,6 +1074,14 @@ qt5_add_resources(LAUNCHER_RESOURCES
     resources/skins/skins.qrc
     ${Launcher_Branding_LogoQRC}
 )
+
+if(Launcher_QT_VERSION_MAJOR STREQUAL "6")
+    qt6_wrap_ui(LAUNCHER_UI ${LAUNCHER_UI_FILES})
+    qt6_add_resources(LAUNCHER_RESOURCES ${LAUNCHER_RESOURCE_FILES})
+else()
+    qt5_wrap_ui(LAUNCHER_UI ${LAUNCHER_UI_FILES})
+    qt5_add_resources(LAUNCHER_RESOURCES ${LAUNCHER_RESOURCE_FILES})
+endif()
 
 ######## Windows resource files ########
 if(WIN32)
@@ -1092,13 +1102,14 @@ target_link_libraries(Launcher_logic
     BuildConfig
     Katabasis
     qrcode
+    QtCompat
 )
 target_link_libraries(Launcher_logic
-    Qt5::Core
-    Qt5::Xml
-    Qt5::Network
-    Qt5::Concurrent
-    Qt5::Gui
+    ${Launcher_QT}::Core
+    ${Launcher_QT}::Xml
+    ${Launcher_QT}::Network
+    ${Launcher_QT}::Concurrent
+    ${Launcher_QT}::Gui
 )
 target_link_libraries(Launcher_logic
     Launcher_iconfix
@@ -1106,10 +1117,15 @@ target_link_libraries(Launcher_logic
     hoedown
     LocalPeer
 )
+# Qt 6 has the OpenGL classes of the skin preview in a module of their own; in Qt 5 they are in Gui
+if(Launcher_QT_VERSION_MAJOR STREQUAL "6")
+    find_package(Qt6 COMPONENTS OpenGL REQUIRED)
+    target_link_libraries(Launcher_logic Qt6::OpenGL)
+endif()
 if(APPLE)
     target_link_libraries(Launcher_logic "-framework AppKit")
 elseif(NOT WIN32)
-    target_link_libraries(Launcher_logic Qt5::DBus)
+    target_link_libraries(Launcher_logic ${Launcher_QT}::DBus)
 endif()
 
 add_executable(${Launcher_Name} MACOSX_BUNDLE WIN32 main.cpp ${LAUNCHER_RCS})

@@ -28,6 +28,8 @@ SOFTWARE.
 */
 
 #include "distroutils.h"
+#include <QRegularExpression>
+#include <QtCompat.h>
 
 #include <QStringList>
 #include <QMap>
@@ -170,7 +172,7 @@ void Sys::lsb_postprocess(Sys::LsbInfo & lsb, Sys::DistributionInfo & out)
     else
     {
         // ubuntu, debian, gentoo, scientific, slackware, ... ?
-        auto parts = dist.split(QRegExp("\\s+"), QString::SkipEmptyParts);
+        auto parts = dist.split(QRegularExpression("\\s+"), QtCompat::SkipEmptyParts);
         if(parts.size())
         {
             dist = parts[0];
@@ -209,7 +211,7 @@ QString Sys::_extract_distribution(const QString & x)
     {
         return "sles";
     }
-    QStringList list = release.split(QRegExp("\\s+"), QString::SkipEmptyParts);
+    QStringList list = release.split(QRegularExpression("\\s+"), QtCompat::SkipEmptyParts);
     if(list.size())
     {
         return list[0];
@@ -219,12 +221,12 @@ QString Sys::_extract_distribution(const QString & x)
 
 QString Sys::_extract_version(const QString & x)
 {
-    QRegExp versionish_string("\\d+(?:\\.\\d+)*$");
-    QStringList list = x.split(QRegExp("\\s+"), QString::SkipEmptyParts);
+    QRegularExpression versionish_string("\\A\\d+(?:\\.\\d+)*\\z");
+    QStringList list = x.split(QRegularExpression("\\s+"), QtCompat::SkipEmptyParts);
     for(int i = list.size() - 1; i >= 0; --i)
     {
         QString chunk = list[i];
-        if(versionish_string.exactMatch(chunk))
+        if(versionish_string.match(chunk).hasMatch())
         {
             return chunk;
         }

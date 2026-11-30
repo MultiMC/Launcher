@@ -1,4 +1,5 @@
 #include "Page.h"
+#include <QtCompat.h>
 #include "ui_Page.h"
 
 #include <QInputDialog>
@@ -116,7 +117,7 @@ void Page::openedImpl()
 
         ftbFetchTask->fetch();
         ftbPrivatePacks->load();
-        ftbFetchTask->fetchPrivate(ftbPrivatePacks->getCurrentPackCodes().toList());
+        ftbFetchTask->fetchPrivate(QtCompat::toList(ftbPrivatePacks->getCurrentPackCodes()));
         initialized = true;
     }
     suggestCurrent();

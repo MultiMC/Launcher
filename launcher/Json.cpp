@@ -1,6 +1,7 @@
 // Licensed under the Apache-2.0 license. See README.md for details.
 
 #include "Json.h"
+#include <QtCompat.h>
 
 #include <QFile>
 #include <QRegularExpression>
@@ -24,14 +25,6 @@ void write(const QJsonArray &array, const QString &filename)
     write(QJsonDocument(array), filename);
 }
 
-QByteArray toBinary(const QJsonObject &obj)
-{
-    return QJsonDocument(obj).toBinaryData();
-}
-QByteArray toBinary(const QJsonArray &array)
-{
-    return QJsonDocument(array).toBinaryData();
-}
 QByteArray toText(const QJsonObject &obj)
 {
     return QJsonDocument(obj).toJson(QJsonDocument::Compact);
@@ -43,18 +36,14 @@ QByteArray toText(const QJsonArray &array)
 
 static bool isBinaryJson(const QByteArray &data)
 {
-    decltype(QJsonDocument::BinaryFormatTag) tag = QJsonDocument::BinaryFormatTag;
-    if (size_t(data.size()) < sizeof(tag))
-    {
-        return false;
-    }
-    return memcmp(data.constData(), &tag, sizeof(QJsonDocument::BinaryFormatTag)) == 0;
+    // QJsonDocument::BinaryFormatTag, which Qt 6 no longer has
+    return data.startsWith("qbjs");
 }
 QJsonDocument requireDocument(const QByteArray &data, const QString &what)
 {
     if (isBinaryJson(data))
     {
-        QJsonDocument doc = QJsonDocument::fromBinaryData(data);
+        QJsonDocument doc = QtCompat::fromBinaryJson(data);
         if (doc.isNull())
         {
             throw JsonException(what + ": Invalid JSON (binary JSON detected)");

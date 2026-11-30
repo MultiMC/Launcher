@@ -76,7 +76,8 @@ slots:
     void test_textDocumentRefuses_data()
     {
         QTest::addColumn<QByteArray>("data");
-        QTest::newRow("binary") << Json::toBinary(QJsonObject());
+        // the start of a document in Qt's binary JSON format
+        QTest::newRow("binary") << QByteArray("qbjs\x01\x00\x00\x00", 8);
         QTest::newRow("byte order mark") << QByteArray("\xEF\xBB\xBF{}");
         QTest::newRow("invalid UTF-8") << QByteArray("{\"a\": \"\xff\"}");
         QTest::newRow("trailing data") << QByteArray("{} {}");

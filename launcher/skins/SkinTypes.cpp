@@ -4,6 +4,7 @@
  * Please see the COPYING.md file for more information.
  */
 #include "SkinTypes.h"
+#include <QDebug>
 #include "SkinUtils.h"
 #include "TextureMappings.h"
 
@@ -26,7 +27,10 @@ SkinEntry::SkinEntry(const QString& name, const QString& pathSlim, const QString
     internal = true;
     {
         QFile file(pathSlim);
-        file.open(QIODevice::ReadOnly);
+        if (!file.open(QIODevice::ReadOnly))
+        {
+            qWarning() << "Cannot open" << file.fileName() << ":" << file.errorString();
+        }
         auto data = file.readAll();
         file.close();
         QImage image;
@@ -36,7 +40,10 @@ SkinEntry::SkinEntry(const QString& name, const QString& pathSlim, const QString
     }
     {
         QFile file(pathClassic);
-        file.open(QIODevice::ReadOnly);
+        if (!file.open(QIODevice::ReadOnly))
+        {
+            qWarning() << "Cannot open" << file.fileName() << ":" << file.errorString();
+        }
         auto data = file.readAll();
         file.close();
         QImage image;

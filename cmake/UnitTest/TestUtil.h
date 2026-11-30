@@ -14,7 +14,10 @@ public:
     static QByteArray readFile(const QString &fileName)
     {
         QFile f(fileName);
-        f.open(QFile::ReadOnly);
+        if (!f.open(QFile::ReadOnly))
+        {
+            qFatal("Cannot open %s", qPrintable(f.fileName()));
+        }
         return f.readAll();
     }
     static QString readFileUtf8(const QString &fileName)

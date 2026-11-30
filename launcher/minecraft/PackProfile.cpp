@@ -953,7 +953,7 @@ void PackProfile::move(const int index, const MoveDirection direction)
         return;
     }
     beginMoveRows(QModelIndex(), index, index, QModelIndex(), togap);
-    d->components.swap(index, theirIndex);
+    std::swap(d->components[index], d->components[theirIndex]);
     endMoveRows();
     invalidateLaunchProfile();
     scheduleSave();

@@ -31,7 +31,10 @@ class DesktopIntegrationTest : public QObject
         const QString root = base() + "/" + name;
         QDir().mkpath(root);
         QFile script(root + "/MultiMC");
-        script.open(QIODevice::WriteOnly);
+        if (!script.open(QIODevice::WriteOnly))
+        {
+            qFatal("Cannot open %s", qPrintable(script.fileName()));
+        }
         script.write("#!/bin/sh\n");
         script.close();
         script.setPermissions(script.permissions() | QFileDevice::ExeOwner);
@@ -41,7 +44,10 @@ class DesktopIntegrationTest : public QObject
     QString entry() const
     {
         QFile file(entryPath());
-        file.open(QIODevice::ReadOnly);
+        if (!file.open(QIODevice::ReadOnly))
+        {
+            qFatal("Cannot open %s", qPrintable(file.fileName()));
+        }
         return QString::fromUtf8(file.readAll());
     }
 
@@ -131,7 +137,10 @@ slots:
         const QString a = copy("a");
         QDir().mkpath(base() + "/home/applications");
         QFile file(entryPath());
-        file.open(QIODevice::WriteOnly);
+        if (!file.open(QIODevice::WriteOnly))
+        {
+            qFatal("Cannot open %s", qPrintable(file.fileName()));
+        }
         file.write("[Desktop Entry]\nType=Application\nName=Mine\nExec=/somewhere/else\n");
         file.close();
         DesktopIntegration::update(a, true);
@@ -148,7 +157,10 @@ slots:
         QVERIFY(QFile::exists(entryPath()));
         QDir().mkpath(base() + "/system/applications");
         QFile package(base() + "/system/applications/org.multimc.MultiMC.desktop");
-        package.open(QIODevice::WriteOnly);
+        if (!package.open(QIODevice::WriteOnly))
+        {
+            qFatal("Cannot open %s", qPrintable(package.fileName()));
+        }
         package.write("[Desktop Entry]\nType=Application\nName=MultiMC 5\nExec=/opt/multimc/run.sh\n");
         package.close();
         QCOMPARE(DesktopIntegration::status(a).state, State::Packaged);

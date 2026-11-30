@@ -15,7 +15,10 @@ private:
     {
         auto path = QFINDTESTDATA(file);
         QFile jsonFile(path);
-        jsonFile.open(QIODevice::ReadOnly);
+        if (!jsonFile.open(QIODevice::ReadOnly))
+        {
+            qFatal("Cannot open %s", qPrintable(jsonFile.fileName()));
+        }
         auto data = jsonFile.readAll();
         jsonFile.close();
         ProblemContainer problems;

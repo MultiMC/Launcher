@@ -128,3 +128,8 @@ QIconEngine *CappedIconEngine::clone() const
 {
     return new CappedIconEngine(*this);
 }
+
+QList<QSize> CappedIconEngine::availableSizes(QIcon::Mode mode, QIcon::State state)
+{
+    return const_cast<const CappedIconEngine *>(this)->availableSizes(mode, state);
+}

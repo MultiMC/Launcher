@@ -33,7 +33,10 @@ public:
     void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override;
     QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override;
     QSize actualSize(const QSize &size, QIcon::Mode mode, QIcon::State state) override;
-    QList<QSize> availableSizes(QIcon::Mode mode, QIcon::State state) const override;
+    // QIconEngine::availableSizes() is const in Qt 5 and not in Qt 6. Both are here, and the
+    // one the Qt has is the override.
+    QList<QSize> availableSizes(QIcon::Mode mode, QIcon::State state) const;
+    QList<QSize> availableSizes(QIcon::Mode mode, QIcon::State state);
     QString key() const override;
     QIconEngine *clone() const override;
 

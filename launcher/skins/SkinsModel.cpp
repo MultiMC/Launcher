@@ -5,6 +5,7 @@
  */
 
 #include "SkinsModel.h"
+#include <QtCompat.h>
 
 #include "SkinUtils.h"
 
@@ -111,7 +112,7 @@ void SkinsModel::directoryChanged(const QString &path)
         }
         current_list.push_back(it.filename);
     }
-    QSet<QString> current_set = current_list.toSet();
+    QSet<QString> current_set = QtCompat::toSet(current_list);
 
     QSet<QString> to_remove = current_set;
     to_remove -= new_set;
@@ -404,7 +405,10 @@ QModelIndex SkinsModel::installSkin(const QByteArray& data, const QString& playe
     if(Skins::readSkinFromData(data, image, textureId))
     {
         QSaveFile out(path);
-        out.open(QIODevice::WriteOnly);
+        if (!out.open(QIODevice::WriteOnly))
+        {
+            qWarning() << "Cannot open" << out.fileName() << ":" << out.errorString();
+        }
         out.write(data);
         if(out.commit())
         {

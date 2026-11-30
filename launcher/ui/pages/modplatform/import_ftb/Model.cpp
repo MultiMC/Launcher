@@ -6,6 +6,7 @@
  */
 
 #include "Model.h"
+#include <QDebug>
 #include "Application.h"
 
 #include <MMCStrings.h>
@@ -324,14 +325,20 @@ bool tryLoadInstance(const QString& location, Modpack & out) {
             if (QFileInfo::exists(ftbIconPath)) {
                 if (!QFileInfo::exists(iconPath)) {
                     QFile icon(ftbIconPath);
-                    icon.open(QIODevice::ReadOnly);
+                    if (!icon.open(QIODevice::ReadOnly))
+                    {
+                        qWarning() << "Cannot open" << icon.fileName() << ":" << icon.errorString();
+                    }
                     // .ftbapp/logo contains 1 byte of type information followed by the logo data
                     icon.seek(1);
                     auto buffer = icon.read(icon.size() - 1);
                     icon.close();
 
                     icon.setFileName(iconPath);
-                    icon.open(QIODevice::WriteOnly);
+                    if (!icon.open(QIODevice::WriteOnly))
+                    {
+                        qWarning() << "Cannot open" << icon.fileName() << ":" << icon.errorString();
+                    }
                     icon.write(buffer);
                     icon.flush();
                     icon.close();
