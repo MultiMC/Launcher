@@ -65,6 +65,11 @@ target_include_directories(Launcher_quazip PUBLIC "${QUAZIP_DIR}" "${CMAKE_CURRE
 target_link_libraries(Launcher_quazip ${Launcher_QT}::Core ${ZLIB_LIBRARIES})
 target_compile_definitions(Launcher_quazip PRIVATE "-DQUAZIP_BUILD")
 set_target_properties(Launcher_quazip PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN 1)
+# quazip writes zlib's z_const, which zlib has since 1.2.5.2. The Windows images' zlib is
+# 1.2.3, whose buffers are never const: there it is nothing.
+if(ZLIB_VERSION_STRING VERSION_LESS "1.2.5.2")
+    target_compile_definitions(Launcher_quazip PRIVATE "z_const=")
+endif()
 
 # quazip uses two Qt macros that Qt 5.6 doesn't have yet. OldQt.h defines them where they are
 # missing, and goes in front of every C++ file that sees quazip's headers, ours included.
