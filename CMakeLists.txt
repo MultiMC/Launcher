@@ -93,6 +93,21 @@ if(Launcher_HAS_WSFINAE_INCOMPLETE)
     set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -Wno-error=sfinae-incomplete")
 endif()
 
+# Some distributions build Qt 6 so that its exported data can't be copied into the executable
+# (Qt's no_direct_extern_access; Arch does, Debian doesn't), and the loader then refuses an
+# executable that tries to. Only such a Qt asks for this flag when building against it, and
+# the Linux builds run on whatever Qt 6 the system has, so they always get it (GCC 12 and
+# newer, x86 only; Clang calls it something else).
+if(Launcher_QT_VERSION_MAJOR STREQUAL "6" AND UNIX AND NOT APPLE)
+    check_cxx_compiler_flag("-mno-direct-extern-access" Launcher_HAS_NO_DIRECT_EXTERN_ACCESS)
+    check_cxx_compiler_flag("-fno-direct-access-external-data" Launcher_HAS_NO_DIRECT_ACCESS_EXTERNAL_DATA)
+    if(Launcher_HAS_NO_DIRECT_EXTERN_ACCESS)
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -mno-direct-extern-access")
+    elseif(Launcher_HAS_NO_DIRECT_ACCESS_EXTERNAL_DATA)
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-direct-access-external-data")
+    endif()
+endif()
+
 # Fix build with Qt 5.13
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DQT_NO_DEPRECATED_WARNINGS=Y")
 
