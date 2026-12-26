@@ -85,6 +85,8 @@
    </attribute>
    <addaction name="actionAdd"/>
    <addaction name="actionDownloadMods"/>
+   <addaction name="actionIdentifyMods"/>
+   <addaction name="actionComparePack"/>
    <addaction name="separator"/>
    <addaction name="actionRemove"/>
    <addaction name="actionEnable"/>
@@ -106,6 +108,22 @@
    </property>
    <property name="toolTip">
     <string>Find and install mods for this instance</string>
+   </property>
+  </action>
+  <action name="actionIdentifyMods">
+   <property name="text">
+    <string>Identify Mods</string>
+   </property>
+   <property name="toolTip">
+    <string>Look up installed and disabled JARs by sending SHA-512 hashes to Modrinth</string>
+   </property>
+  </action>
+  <action name="actionComparePack">
+   <property name="text">
+    <string>Compare Pack</string>
+   </property>
+   <property name="toolTip">
+    <string>Preview changes from another Modrinth pack release without modifying the instance</string>
    </property>
   </action>
   <action name="actionRemove">

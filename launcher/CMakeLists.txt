@@ -499,6 +499,11 @@ add_unit_test(ModFolderModel
     LIBS Launcher_logic
     )
 
+add_unit_test(ModrinthPack
+    SOURCES modplatform/modrinth/ModrinthPack_test.cpp
+    LIBS Launcher_logic
+    )
+
 add_unit_test(ModCatalog
     SOURCES modplatform/ModCatalog_test.cpp
     LIBS Launcher_logic
@@ -636,6 +641,10 @@ set(ATLAUNCHER_SOURCES
 )
 
 set(MODRINTH_SOURCES
+    modplatform/modrinth/PackComparison.cpp
+    modplatform/modrinth/PackComparison.h
+    modplatform/modrinth/ModIdentification.cpp
+    modplatform/modrinth/ModIdentification.h
     modplatform/modrinth/ModrinthPackManifest.cpp
     modplatform/modrinth/ModrinthPackManifest.h
     modplatform/modrinth/ModrinthInstanceExportTask.h
@@ -924,6 +933,8 @@ SET(LAUNCHER_SOURCES
     ui/dialogs/VersionSelectDialog.h
     ui/dialogs/CreateShortcutDialog.cpp
     ui/dialogs/CreateShortcutDialog.h
+    ui/dialogs/ModrinthTools.cpp
+    ui/dialogs/ModrinthTools.h
     ui/dialogs/DownloadModsDialog.cpp
     ui/dialogs/DownloadModsDialog.h
     ui/dialogs/ModrinthExportDialog.cpp

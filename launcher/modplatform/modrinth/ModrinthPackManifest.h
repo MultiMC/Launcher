@@ -15,20 +15,53 @@
 
 #pragma once
 
-#include <QByteArray>
 #include <QCryptographicHash>
-#include <QString>
+#include <QDir>
+#include <QJsonObject>
+#include <QMap>
 #include <QUrl>
 
 namespace Modrinth {
+
 struct File
 {
     QString path;
-    QCryptographicHash::Algorithm hashAlgorithm;
+    QString source;
+    QString project;
+    QString sha512;
+    QString text;
+    bool optional = false;
+    bool disabled = false;
+
+    QCryptographicHash::Algorithm hashAlgorithm = QCryptographicHash::Sha512;
     QByteArray hash;
-    /// -1 when the pack doesn't say
     qint64 size = -1;
-    // TODO: should this support multiple download URLs, like the JSON does?
     QUrl download;
+
+    QString diskPath() const;
+    bool isMod() const;
+    void readConfigText(const QString &filename, qint64 &budget);
 };
+
+struct PackManifest
+{
+    static constexpr qint64 textBudget = 2 * 1024 * 1024;
+    QString name;
+    QString version;
+    QString archiveHash;
+    QString projectId;
+    QString versionId;
+    QMap<QString, QString> components;
+    QMap<QString, File> files;
+
+    static PackManifest readArchive(const QString &path, const QDir &extracted);
+    static PackManifest load(const QDir &instance);
+    static QString snapshotPath(const QDir &instance);
+    void save(const QDir &instance) const;
+    void installOverrides(const QDir &extracted, const QDir &game) const;
+};
+
+const QMap<QString, QString> &componentIds();
+QString sha512(const QString &path);
+QString checkedPath(QString path);
 }

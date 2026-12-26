@@ -27,6 +27,7 @@
 
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui/dialogs/DownloadModsDialog.h"
+#include "ui/dialogs/ModrinthTools.h"
 #include "ui/GuiUtil.h"
 
 #include "DesktopServices.h"
@@ -149,6 +150,15 @@ ModFolderPage::ModFolderPage(
     m_mods = mods;
     m_id = id;
     ui->actionDownloadMods->setVisible(id == "mods");
+    ui->actionIdentifyMods->setVisible(id == "mods");
+    ui->actionComparePack->setVisible(id == "mods");
+    connect(ui->actionIdentifyMods, &QAction::triggered, this, [this] {
+        ModrinthTools::identify(this, m_mods->dir());
+    });
+    connect(ui->actionComparePack, &QAction::triggered, this, [this] {
+        if (auto instance = dynamic_cast<MinecraftInstance *>(m_inst))
+            ModrinthTools::compare(this, instance);
+    });
     m_displayName = displayName;
     m_iconName = iconName;
     m_helpName = helpPage;
@@ -233,6 +243,8 @@ void ModFolderPage::on_RunningState_changed(bool running)
     m_controlsEnabled = !running;
     ui->actionAdd->setEnabled(m_controlsEnabled);
     ui->actionDownloadMods->setEnabled(m_controlsEnabled);
+    ui->actionIdentifyMods->setEnabled(m_controlsEnabled);
+    ui->actionComparePack->setEnabled(m_controlsEnabled);
     ui->actionDisable->setEnabled(m_controlsEnabled);
     ui->actionEnable->setEnabled(m_controlsEnabled);
     ui->actionRemove->setEnabled(m_controlsEnabled);

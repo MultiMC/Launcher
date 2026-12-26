@@ -25,6 +25,10 @@ struct HashLookupResponseData
     QFileInfo fileInfo;
     bool found;
     QJsonObject fileJson;
+    QString sha512;
+    QString projectId;
+    QString versionId;
+    QString versionNumber;
 };
 
 class HashLookupRequest : public NetAction
@@ -32,8 +36,12 @@ class HashLookupRequest : public NetAction
 public:
     using Ptr = shared_qobject_ptr<HashLookupRequest>;
 
-    explicit HashLookupRequest(QList<HashLookupData> hashes, QList<HashLookupResponseData> *output);
-    static Ptr make(QList<HashLookupData> hashes, QList<HashLookupResponseData> *output) {
+    using Results = std::shared_ptr<QList<HashLookupResponseData>>;
+    static QList<HashLookupResponseData> parse(const QList<HashLookupData> &files, const QJsonObject &versions);
+    bool canAbort() override { return true; }
+    bool abort() override;
+    explicit HashLookupRequest(QList<HashLookupData> hashes, Results output);
+    static Ptr make(QList<HashLookupData> hashes, Results output) {
         return Ptr(new HashLookupRequest(hashes, output));
     }
 
@@ -48,8 +56,8 @@ public slots:
 
 private:
     QList<HashLookupData> m_hashes;
-    std::shared_ptr<QList<HashLookupResponseData>> m_output;
-    bool finished = true;
+    Results m_output;
+    bool m_aborted = false;
 };
 
 }

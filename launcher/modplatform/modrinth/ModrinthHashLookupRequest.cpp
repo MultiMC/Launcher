@@ -6,6 +6,8 @@
  */
 
 #include <QJsonArray>
+#include <QSet>
+#include <QTimer>
 #include <QJsonDocument>
 #include "ModrinthHashLookupRequest.h"
 #include "BuildConfig.h"
@@ -14,7 +16,7 @@
 namespace Modrinth
 {
 
-HashLookupRequest::HashLookupRequest(QList<HashLookupData> hashes, QList<HashLookupResponseData> *output) : NetAction(), m_hashes(hashes), m_output(output)
+HashLookupRequest::HashLookupRequest(QList<HashLookupData> hashes, Results output) : NetAction(), m_hashes(hashes), m_output(output)
 {
     m_url = "https://api.modrinth.com/v2/version_files";
     m_status = Job_NotStarted;
@@ -22,7 +24,7 @@ HashLookupRequest::HashLookupRequest(QList<HashLookupData> hashes, QList<HashLoo
 
 void HashLookupRequest::startImpl()
 {
-    finished = false;
+    m_aborted = false;
     m_status = Job_InProgress;
 
     QNetworkRequest request(m_url);
@@ -30,33 +32,38 @@ void HashLookupRequest::startImpl()
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
 
     QJsonObject requestObject;
-    QJsonArray hashes;
+    QSet<QString> hashes;
 
     for (const auto &data : m_hashes) {
-        hashes.append(data.hash);
+        hashes.insert(data.hash);
     }
 
-    requestObject.insert("hashes", hashes);
+    requestObject.insert("hashes", QJsonArray::fromStringList(hashes.values()));
     requestObject.insert("algorithm", QJsonValue("sha512"));
 
     QNetworkReply *rep = m_network->post(request, QJsonDocument(requestObject).toJson());
     m_reply.reset(rep);
     connect(rep, &QNetworkReply::uploadProgress, this, &HashLookupRequest::downloadProgress);
     connect(rep, &QNetworkReply::finished, this, &HashLookupRequest::downloadFinished);
-    connect(rep, SIGNAL(error(QNetworkReply::NetworkError)), SLOT(downloadError(QNetworkReply::NetworkError)));
+    QTimer::singleShot(30000, rep, &QNetworkReply::abort);
+}
+
+bool HashLookupRequest::abort()
+{
+    m_aborted = true;
+    if (m_reply)
+        m_reply->abort();
+    return true;
 }
 
 void HashLookupRequest::downloadError(QNetworkReply::NetworkError error)
 {
-    qCritical() << "Modrinth hash lookup request failed with error" << m_reply->errorString() << "Server reply:\n" << m_reply->readAll();
-    if (finished) {
-        qCritical() << "Double finished ModrinthHashLookupRequest!";
-        return;
-    }
-    m_status = Job_Failed;
-    finished = true;
-    m_reply.reset();
-    emit failed(m_index_within_job);
+    m_network_error = error;
+    m_status = m_aborted ? Job_Aborted : Job_Failed;
+    if (m_aborted)
+        emit aborted(m_index_within_job);
+    else
+        emit failed(m_index_within_job);
 }
 
 void HashLookupRequest::downloadProgress(qint64 bytesReceived, qint64 bytesTotal)
@@ -66,58 +73,45 @@ void HashLookupRequest::downloadProgress(qint64 bytesReceived, qint64 bytesTotal
     emit netActionProgress(m_index_within_job, bytesReceived, bytesTotal);
 }
 
-void HashLookupRequest::downloadFinished()
+QList<HashLookupResponseData> HashLookupRequest::parse(const QList<HashLookupData> &files, const QJsonObject &versions)
 {
-    if (finished) {
-        qCritical() << "Double finished ModrinthHashLookupRequest!";
-        return;
-    }
-
-    QByteArray data = m_reply->readAll();
-    m_reply.reset();
-
-    try {
-        auto document = Json::requireDocument(data);
-        auto rootObject = Json::requireObject(document);
-
-        for (const auto &hashData : m_hashes) {
-            if (rootObject.contains(hashData.hash)) {
-                auto versionObject = Json::requireObject(rootObject, hashData.hash);
-
-                auto files = Json::requireIsArrayOf<QJsonObject>(versionObject, "files");
-
-                QJsonObject file;
-
-                for (const auto &fileJson : files) {
-                    auto hashes = Json::requireObject(fileJson, "hashes");
-                    QString sha512 = Json::requireString(hashes, "sha512");
-
-                    if (sha512 == hashData.hash) {
-                        file = fileJson;
-                    }
-                }
-
-                m_output->append(HashLookupResponseData {
-                    hashData.fileInfo,
-                    true,
-                    file
-                });
-            } else {
-                m_output->append(HashLookupResponseData {
-                    hashData.fileInfo,
-                    false,
-                    QJsonObject()
-                });
+    QList<HashLookupResponseData> results;
+    for (const auto &file : files) {
+        HashLookupResponseData result{file.fileInfo, false, {}, file.hash, {}, {}, {}};
+        if (versions.contains(file.hash)) {
+            const auto version = Json::requireObject(versions, file.hash);
+            for (const auto &item : Json::requireIsArrayOf<QJsonObject>(version, "files")) {
+                auto hashes = Json::requireObject(item, "hashes");
+                if (hashes.value("sha512").toString().compare(file.hash, Qt::CaseInsensitive) != 0)
+                    continue;
+                result.fileJson = item;
+                result.projectId = Json::requireString(version, "project_id");
+                result.versionId = Json::requireString(version, "id");
+                result.versionNumber = Json::requireString(version, "version_number");
+                result.found = true;
+                break;
             }
         }
+        results.append(result);
+    }
+    return results;
+}
 
+void HashLookupRequest::downloadFinished()
+{
+    auto reply = std::move(m_reply);
+    if (reply->error() != QNetworkReply::NoError) {
+        downloadError(reply->error());
+        return;
+    }
+    try {
+        auto root = Json::requireObject(Json::requireDocument(reply->readAll()));
+        *m_output += parse(m_hashes, root);
         m_status = Job_Finished;
-        finished = true;
         emit succeeded(m_index_within_job);
     } catch (const Json::JsonException &e) {
-        qCritical() << "Failed to parse Modrinth hash lookup response: " << e.cause();
+        qWarning() << "Invalid Modrinth hash response:" << e.cause();
         m_status = Job_Failed;
-        finished = true;
         emit failed(m_index_within_job);
     }
 }

@@ -26,6 +26,7 @@
 #include <nonstd/optional>
 
 class QuaZip;
+namespace Modrinth { struct PackManifest; }
 namespace Flame
 {
     class FileResolvingTask;
@@ -35,7 +36,7 @@ class InstanceImportTask : public InstanceTask
 {
     Q_OBJECT
 public:
-    explicit InstanceImportTask(const QUrl sourceUrl);
+    explicit InstanceImportTask(const QUrl &sourceUrl, const QString &projectId = {}, const QString &versionId = {});
 
     // the downloads can stop: the modpack's and the mods some formats download afterwards; the
     // extraction can't (GH-5177)
@@ -52,6 +53,7 @@ private:
     void processTechnic();
     void processFlame();
     void processModrinth();
+    void downloadModrinthFiles(const std::shared_ptr<Modrinth::PackManifest> &pack);
 
 private slots:
     void downloadSucceeded();
@@ -64,6 +66,8 @@ private: /* data */
     NetJob::Ptr m_filesNetJob;
     shared_qobject_ptr<Flame::FileResolvingTask> m_modIdResolver;
     QUrl m_sourceUrl;
+    QString m_projectId;
+    QString m_versionId;
     QString m_archivePath;
     bool m_downloadRequired = false;
     // a download failed because the user stopped it
@@ -75,6 +79,5 @@ private: /* data */
         Unknown,
         MultiMC,
         Technic,
-        Modrinth,
     } m_modpackType = ModpackType::Unknown;
 };
