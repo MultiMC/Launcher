@@ -26,6 +26,7 @@
 #include "Application.h"
 
 #include "ui/dialogs/CustomMessageBox.h"
+#include "ui/dialogs/DownloadModsDialog.h"
 #include "ui/GuiUtil.h"
 
 #include "DesktopServices.h"
@@ -147,6 +148,7 @@ ModFolderPage::ModFolderPage(
     on_RunningState_changed(m_inst && m_inst->isRunning());
     m_mods = mods;
     m_id = id;
+    ui->actionDownloadMods->setVisible(id == "mods");
     m_displayName = displayName;
     m_iconName = iconName;
     m_helpName = helpPage;
@@ -230,6 +232,7 @@ void ModFolderPage::on_RunningState_changed(bool running)
     }
     m_controlsEnabled = !running;
     ui->actionAdd->setEnabled(m_controlsEnabled);
+    ui->actionDownloadMods->setEnabled(m_controlsEnabled);
     ui->actionDisable->setEnabled(m_controlsEnabled);
     ui->actionEnable->setEnabled(m_controlsEnabled);
     ui->actionRemove->setEnabled(m_controlsEnabled);
@@ -292,6 +295,33 @@ bool ModFolderPage::eventFilter(QObject *obj, QEvent *ev)
     if (obj == ui->modTreeView)
         return modListFilter(keyEvent);
     return QWidget::eventFilter(obj, ev);
+}
+
+void ModFolderPage::on_actionDownloadMods_triggered()
+{
+    auto instance = dynamic_cast<MinecraftInstance *>(m_inst);
+    if (!instance || !m_controlsEnabled || m_id != "mods")
+        return;
+
+    auto profile = instance->getPackProfile();
+    auto game = profile->getComponent("net.minecraft");
+    auto minecraft = profile->getComponentVersion("net.minecraft");
+    if (game && minecraft.isEmpty())
+        minecraft = game->m_version;
+    const QMap<QString, QString> loaders = {
+        {"net.fabricmc.fabric-loader", "fabric"}, {"org.quiltmc.quilt-loader", "quilt"},
+        {"net.minecraftforge", "forge"}, {"net.neoforged", "neoforge"}
+    };
+    for (auto it = loaders.cbegin(); it != loaders.cend(); ++it) {
+        auto component = profile->getComponent(it.key());
+        if (component && component->isEnabled() && !minecraft.isEmpty()) {
+            DownloadModsDialog dialog(instance, *m_mods, minecraft, it.value(), this);
+            dialog.exec();
+            return;
+        }
+    }
+    QMessageBox::information(this, tr("Download Mods"),
+        tr("Select a Minecraft version and install Fabric, Forge, NeoForge or Quilt on the Version page first."));
 }
 
 void ModFolderPage::on_actionAdd_triggered()

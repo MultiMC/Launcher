@@ -84,6 +84,7 @@
     <bool>false</bool>
    </attribute>
    <addaction name="actionAdd"/>
+   <addaction name="actionDownloadMods"/>
    <addaction name="separator"/>
    <addaction name="actionRemove"/>
    <addaction name="actionEnable"/>
@@ -97,6 +98,14 @@
    </property>
    <property name="toolTip">
     <string>Add mods</string>
+   </property>
+  </action>
+  <action name="actionDownloadMods">
+   <property name="text">
+    <string>Download Mods</string>
+   </property>
+   <property name="toolTip">
+    <string>Find and install mods for this instance</string>
    </property>
   </action>
   <action name="actionRemove">

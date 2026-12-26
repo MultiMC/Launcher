@@ -499,6 +499,11 @@ add_unit_test(ModFolderModel
     LIBS Launcher_logic
     )
 
+add_unit_test(ModCatalog
+    SOURCES modplatform/ModCatalog_test.cpp
+    LIBS Launcher_logic
+    )
+
 add_unit_test(ParseUtils
     SOURCES minecraft/ParseUtils_test.cpp
     LIBS Launcher_logic
@@ -675,6 +680,8 @@ set(LOGIC_SOURCES
     ${FTBA_SOURCES}
     ${TECHNIC_SOURCES}
     ${ATLAUNCHER_SOURCES}
+    modplatform/ModCatalog.cpp
+    modplatform/ModCatalog.h
     ${MODRINTH_SOURCES}
 )
 
@@ -917,6 +924,8 @@ SET(LAUNCHER_SOURCES
     ui/dialogs/VersionSelectDialog.h
     ui/dialogs/CreateShortcutDialog.cpp
     ui/dialogs/CreateShortcutDialog.h
+    ui/dialogs/DownloadModsDialog.cpp
+    ui/dialogs/DownloadModsDialog.h
     ui/dialogs/ModrinthExportDialog.cpp
     ui/dialogs/ModrinthExportDialog.h
 
