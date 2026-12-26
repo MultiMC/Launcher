@@ -7,34 +7,67 @@
 #include "net/ChecksumValidator.h"
 #include "net/NetJob.h"
 #include "ui/pages/modplatform/import_ftb/Model.h"
+#include "ui/widgets/DetailRowDelegate.h"
 
+#include <QBuffer>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QImageReader>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QPainter>
+#include <QPixmapCache>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 using namespace ModCatalog;
+
+class GalleryPreview : public QWidget
+{
+public:
+    void setImage(const QPixmap &image, bool icon = false)
+    {
+        m_image = image;
+        m_icon = icon;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (m_image.isNull())
+            return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        const auto bounds = m_icon ? size().boundedTo(QSize(160, 160)) : size();
+        const auto fit = m_image.size().scaled(bounds, Qt::KeepAspectRatio);
+        painter.drawPixmap(QStyle::alignedRect(layoutDirection(), Qt::AlignCenter, fit, rect()), m_image);
+    }
+
+private:
+    QPixmap m_image;
+    bool m_icon = false;
+};
 
 DownloadModsDialog::DownloadModsDialog(BaseInstance *instance, ModFolderModel &mods,
                                        const QString &minecraft, const QString &loader, QWidget *parent)
     : QDialog(parent), m_instance(instance), m_mods(mods), m_catalog{Source::Modrinth, minecraft, loader}
 {
     setWindowTitle(tr("Download Mods"));
-    resize(740, 460);
+    resize(900, 640);
     auto layout = new QVBoxLayout(this);
     auto searchBar = new QHBoxLayout;
     m_source = new QComboBox;
-    m_source->addItem("Modrinth");
-    m_source->addItem("Feed The Beast");
+    m_source->addItem(APPLICATION->getThemedIcon("modrinth"), "Modrinth");
+    m_source->addItem(APPLICATION->getThemedIcon("ftb_logo"), "Feed The Beast");
     m_search = new QLineEdit;
     m_search->setPlaceholderText(tr("Search mods"));
     m_search->setClearButtonEnabled(true);
@@ -43,37 +76,84 @@ DownloadModsDialog::DownloadModsDialog(BaseInstance *instance, ModFolderModel &m
     searchBar->addWidget(m_source);
     searchBar->addWidget(m_search, 1);
     searchBar->addWidget(find);
+    auto loaderName = loader == "neoforge" ? QString("NeoForge") : loader.left(1).toUpper() + loader.mid(1);
+    auto target = new QLabel(tr("Minecraft %1 · %2").arg(minecraft, loaderName));
+    target->setTextFormat(Qt::PlainText);
+    searchBar->addSpacing(8);
+    searchBar->addWidget(target);
     layout->addLayout(searchBar);
 
     auto content = new QHBoxLayout;
     auto left = new QVBoxLayout;
     m_results = new QListWidget;
+    m_results->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    m_results->setUniformItemSizes(true);
+    m_results->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_results->setItemDelegate(new DetailRowDelegate(QSize(48, 48), Qt::UserRole,
+        [](QPainter &painter, const QRectF &rect, const QModelIndex &index) {
+            auto icon = index.data(Qt::DecorationRole).value<QIcon>();
+            icon.paint(&painter, rect.toRect());
+        }, m_results));
     left->addWidget(m_results);
     auto pages = new QHBoxLayout;
     m_previous = new QPushButton(tr("Previous"));
     m_next = new QPushButton(tr("Next"));
     pages->addWidget(m_previous);
+    m_page = new QLabel;
+    pages->addWidget(m_page, 1, Qt::AlignCenter);
     pages->addWidget(m_next);
     left->addLayout(pages);
     content->addLayout(left, 1);
 
     auto details = new QVBoxLayout;
-    auto target = new QLabel(tr("Minecraft %1 · %2").arg(minecraft, loader));
-    target->setTextFormat(Qt::PlainText);
-    QFont font = target->font();
+    content->setSpacing(18);
+    details->setSpacing(10);
+    auto heading = new QHBoxLayout;
+    m_icon = new QLabel;
+    m_icon->setFixedSize(64, 64);
+    m_icon->setAlignment(Qt::AlignCenter);
+    heading->addWidget(m_icon);
+    auto names = new QVBoxLayout;
+    m_title = new QLabel;
+    auto font = m_title->font();
     font.setBold(true);
-    target->setFont(font);
-    details->addWidget(target);
+    font.setPointSizeF(font.pointSizeF() * 1.25);
+    m_title->setFont(font);
+    m_author = new QLabel;
+    names->addWidget(m_title);
+    names->addWidget(m_author);
+    names->setSpacing(2);
+    heading->addLayout(names, 1);
+    details->addLayout(heading);
     m_description = new QLabel;
     m_file = new QLabel;
     m_status = new QLabel;
-    for (auto label : {m_description, m_file, m_status}) {
+    for (auto label : {m_title, m_author, m_description, m_file, m_status}) {
         label->setTextFormat(Qt::PlainText);
         label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     }
     details->addWidget(m_description);
-    details->addStretch();
+    m_preview = new GalleryPreview;
+    details->addWidget(m_preview, 1);
+    m_galleryControls = new QWidget;
+    auto gallery = new QHBoxLayout(m_galleryControls);
+    gallery->setContentsMargins(0, 0, 0, 0);
+    auto back = new QToolButton;
+    auto forward = new QToolButton;
+    back->setArrowType(Qt::LeftArrow);
+    back->setToolTip(tr("Previous image"));
+    forward->setArrowType(Qt::RightArrow);
+    forward->setToolTip(tr("Next image"));
+    m_position = new QLabel;
+    gallery->addStretch();
+    gallery->addWidget(back);
+    gallery->addWidget(m_position);
+    gallery->addWidget(forward);
+    gallery->addStretch();
+    details->addWidget(m_galleryControls);
+    connect(back, &QToolButton::clicked, this, [this] { showPreview(m_slide - 1); });
+    connect(forward, &QToolButton::clicked, this, [this] { showPreview(m_slide + 1); });
     details->addWidget(new QLabel(tr("Version")));
     m_versions = new QComboBox;
     m_versions->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -83,6 +163,7 @@ DownloadModsDialog::DownloadModsDialog(BaseInstance *instance, ModFolderModel &m
     m_versionLink->setOpenExternalLinks(true);
     details->addWidget(m_versionLink);
     content->addLayout(details, 1);
+    m_status->setMinimumHeight(fontMetrics().height());
     layout->addLayout(content, 1);
     layout->addWidget(m_status);
 
@@ -112,6 +193,7 @@ DownloadModsDialog::DownloadModsDialog(BaseInstance *instance, ModFolderModel &m
 DownloadModsDialog::~DownloadModsDialog()
 {
     cancelRequest();
+    clearArtwork();
 }
 
 void DownloadModsDialog::cancelRequest()
@@ -148,13 +230,126 @@ void DownloadModsDialog::request(const QUrl &url, std::function<void(const QJson
     });
 }
 
+QNetworkReply *DownloadModsDialog::loadImage(const QUrl &url, std::function<void(const QPixmap &)> display)
+{
+    if (url.isEmpty())
+        return nullptr;
+    const auto key = url.toString();
+    QPixmap cached;
+    if (QPixmapCache::find(key, &cached)) {
+        display(cached);
+        return nullptr;
+    }
+
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader, BuildConfig.USER_AGENT);
+    request.setPriority(QNetworkRequest::LowPriority);
+    auto reply = APPLICATION->network()->get(request);
+    QTimer::singleShot(15000, reply, &QNetworkReply::abort);
+    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > 4 * 1024 * 1024)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, key, display] {
+        m_icons.remove(reply);
+        if (m_previewReply == reply)
+            m_previewReply = nullptr;
+        if (reply->error() != QNetworkReply::NoError)
+            return;
+        QBuffer data;
+        data.setData(reply->readAll());
+        data.open(QIODevice::ReadOnly);
+        QImageReader reader(&data);
+        const auto format = reader.format();
+        if (format != "png" && format != "jpeg" && format != "webp" && format != "gif")
+            return;
+        const auto size = reader.size();
+        if (size.isEmpty() || qint64(size.width()) * size.height() > 16000000)
+            return;
+        if (size.width() > 800 || size.height() > 800)
+            reader.setScaledSize(size.scaled(800, 800, Qt::KeepAspectRatio));
+        auto image = QPixmap::fromImage(reader.read());
+        if (image.isNull())
+            return;
+        QPixmapCache::insert(key, image);
+        display(image);
+    });
+    return reply;
+}
+
+void DownloadModsDialog::clearArtwork()
+{
+    cancelPreview();
+    for (auto reply : m_icons) {
+        reply->disconnect(this);
+        reply->abort();
+    }
+    m_icons.clear();
+}
+
+void DownloadModsDialog::cancelPreview()
+{
+    if (m_previewReply) {
+        m_previewReply->disconnect(this);
+        m_previewReply->abort();
+        m_previewReply = nullptr;
+    }
+}
+
+void DownloadModsDialog::updateProjectIcon()
+{
+    const auto row = m_results->currentRow();
+    const auto icon = m_results->item(row)->icon();
+    const auto hasGallery = !m_projects.at(row).gallery.isEmpty();
+    m_icon->setVisible(hasGallery);
+    if (hasGallery)
+        m_icon->setPixmap(icon.pixmap(64));
+    else
+        m_preview->setImage(icon.pixmap(256), true);
+}
+
+void DownloadModsDialog::addProject(const Project &project)
+{
+    auto item = new QListWidgetItem(m_source->itemIcon(m_source->currentIndex()), project.name, m_results);
+    QString subtitle = project.author;
+    if (project.downloads >= 0)
+        subtitle += tr(" · %1 downloads").arg(QLocale().toString(project.downloads));
+    item->setData(Qt::UserRole, subtitle);
+    auto reply = loadImage(project.icon, [this, item](const QPixmap &image) {
+        item->setIcon(QIcon(image));
+        if (m_results->currentItem() == item)
+            updateProjectIcon();
+    });
+    if (reply)
+        m_icons.insert(reply);
+}
+
+void DownloadModsDialog::showPreview(int index)
+{
+    cancelPreview();
+    m_preview->setImage({});
+    const int row = m_results->currentRow();
+    const auto gallery = row < 0 ? QList<QUrl>() : m_projects.at(row).gallery;
+    m_galleryControls->setVisible(gallery.size() > 1);
+    if (gallery.isEmpty())
+        return;
+    m_slide = (index + gallery.size()) % gallery.size();
+    m_position->setText(tr("%1 of %2").arg(m_slide + 1).arg(gallery.size()));
+    m_previewReply = loadImage(gallery.at(m_slide), [this](const QPixmap &image) {
+        m_preview->setImage(image);
+    });
+}
+
 void DownloadModsDialog::search(int offset)
 {
     m_catalog.source = m_source->currentIndex() == 0 ? Source::Modrinth : Source::FTB;
     auto query = m_search->text().trimmed();
     m_offset = query == m_query ? offset : 0;
     m_query = query;
+    clearArtwork();
     m_results->clear();
+    m_page->clear();
     selectProject(-1);
     m_next->setEnabled(false);
     m_previous->setEnabled(m_offset > 0);
@@ -162,9 +357,17 @@ void DownloadModsDialog::search(int offset)
     request(m_catalog.searchUrl(m_query, m_offset), [this](const QJsonDocument &document) {
         m_projects = m_catalog.projects(document, m_query);
         for (const auto &project : m_projects)
-            m_results->addItem(project.name);
-        m_next->setEnabled(document.object().value("total_hits").toInt() > m_offset + 25);
-        m_status->setText(m_projects.isEmpty() ? tr("No mods found for this loader and search.") : tr("Select a mod to see versions."));
+            addProject(project);
+        const int total = document.object().value("total_hits").toInt(m_projects.size());
+        m_next->setEnabled(total > m_offset + 25);
+        m_next->setVisible(total > 25);
+        m_previous->setVisible(total > 25);
+        m_page->setText(total > 25 ? tr("Page %1 of %2").arg(m_offset / 25 + 1).arg((total + 24) / 25)
+                                   : (total == 1 ? tr("1 mod") : tr("%1 mods").arg(total)));
+        if (m_projects.isEmpty())
+            m_status->setText(tr("No mods found for this loader and search."));
+        else
+            m_results->setCurrentRow(0);
     });
 }
 
@@ -173,13 +376,23 @@ void DownloadModsDialog::selectProject(int row)
     cancelRequest();
     m_versions->clear();
     m_releases.clear();
+    m_icon->clear();
+    m_title->clear();
+    m_author->clear();
     m_description->clear();
+    showPreview(0);
     m_file->clear();
     m_versionLink->clear();
+    m_versionLink->hide();
     m_install->setEnabled(false);
     if (row < 0)
         return;
     auto project = m_projects.at(row);
+    auto item = m_results->item(row);
+    updateProjectIcon();
+    m_title->setText(project.name);
+    m_author->setText(item->data(Qt::UserRole).toString());
+    m_description->setVisible(!project.description.isEmpty());
     m_description->setText(project.description);
     m_status->setText(tr("Loading versions…"));
     request(m_catalog.versionsUrl(project.id), [this, project](const QJsonDocument &document) {
@@ -200,6 +413,7 @@ void DownloadModsDialog::selectRelease(int index)
         return;
     const auto &release = m_releases.at(index);
     m_file->setText(release.filename);
+    m_versionLink->setVisible(!release.versionId.isEmpty());
     if (!release.versionId.isEmpty()) {
         const auto project = m_projects.at(m_results->currentRow()).id;
         auto url = "https://modrinth.com/mod/" + project + "/version/" + QUrl::toPercentEncoding(release.versionId);

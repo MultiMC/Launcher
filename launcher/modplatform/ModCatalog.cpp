@@ -78,6 +78,39 @@ static QStringList directories(const QJsonDocument &document)
     return names;
 }
 
+static QUrl ftbIcon(const QString &artifact)
+{
+    // FTB's Maven index omits the artwork listed at https://www.feed-the-beast.com/mods.
+    static const QMap<QString, QString> avatars = {
+        {"ftb-chunks", "972/573/638474885347244172"},
+        {"ftb-essentials", "972/569/638474884133404936"},
+        {"ftb-filter-system", "912/316/638367662386549023"},
+        {"ftb-library", "972/575/638474885844428954"},
+        {"ftb-materials", "1102/143/638650125068578155"},
+        {"ftb-pack-companion", "627/923/638023822393107947"},
+        {"ftb-power-pots", "972/588/638474888725197003"},
+        {"ftb-quests", "972/571/638474884805475097"},
+        {"ftb-ranks", "972/582/638474887461851886"},
+        {"ftb-sluice", "972/595/638474890583412504"},
+        {"ftb-team-bases", "1177/194/638749674372422673"},
+        {"ftb-team-islands", "972/591/638474889677456709"},
+        {"ftb-teams", "972/581/638474887222710106"},
+        {"ftb-toast", "972/587/638474888534607147"},
+        {"ftb-ultimine", "972/578/638474886453116037"},
+        {"ftb-xmod-compat", "850/409/638251965015898859"}
+    };
+    auto avatar = avatars.value(artifact);
+    return avatar.isEmpty() ? QUrl() : QUrl("https://media.forgecdn.net/avatars/" + avatar + ".png");
+}
+
+static QUrl modrinthImage(const QJsonValue &value)
+{
+    QUrl url(value.toString(), QUrl::StrictMode);
+    if (url.isValid() && url.scheme() == "https" && url.host() == "cdn.modrinth.com" && url.path().startsWith("/data/"))
+        return url;
+    return {};
+}
+
 QList<Project> Catalog::projects(const QJsonDocument &document, const QString &query) const
 {
     QList<Project> results;
@@ -86,7 +119,8 @@ QList<Project> Catalog::projects(const QJsonDocument &document, const QString &q
         for (const auto &id : directories(document)) {
             if (!id.startsWith("ftb-") || !id.endsWith(suffix))
                 continue;
-            auto words = id.left(id.size() - suffix.size()).split('-');
+            const auto artifact = id.left(id.size() - suffix.size());
+            auto words = artifact.split('-');
             words[0] = "FTB";
             for (auto &word : words) {
                 if (!word.isEmpty())
@@ -94,7 +128,7 @@ QList<Project> Catalog::projects(const QJsonDocument &document, const QString &q
             }
             auto title = words.join(' ');
             if (title.contains(query, Qt::CaseInsensitive) || id.contains(query, Qt::CaseInsensitive))
-                results.append(Project{id, title, id});
+                results.append(Project{id, title, {}, "Feed The Beast", -1, ftbIcon(artifact), {}});
         }
         return results;
     }
@@ -103,8 +137,19 @@ QList<Project> Catalog::projects(const QJsonDocument &document, const QString &q
     for (const auto &entry : document.object().value("hits").toArray()) {
         auto hit = entry.toObject();
         auto id = hit.value("project_id").toString();
-        if (projectId.match(id).hasMatch() && hit.value("project_type") == "mod" && hit.value("client_side") != "unsupported")
-            results.append(Project{id, hit.value("title").toString(), hit.value("description").toString()});
+        if (!projectId.match(id).hasMatch() || hit.value("project_type") != "mod" || hit.value("client_side") == "unsupported")
+            continue;
+        QList<QUrl> gallery;
+        auto images = hit.value("gallery").toArray();
+        images.prepend(hit.value("featured_gallery"));
+        for (const auto &image : images) {
+            auto url = modrinthImage(image);
+            if (!url.isEmpty() && !gallery.contains(url))
+                gallery.append(url);
+        }
+        auto author = hit.value("organization").toString(hit.value("author").toString());
+        results.append(Project{id, hit.value("title").toString(), hit.value("description").toString(), author,
+                               hit.value("downloads").toVariant().toLongLong(), modrinthImage(hit.value("icon_url")), gallery});
     }
     return results;
 }

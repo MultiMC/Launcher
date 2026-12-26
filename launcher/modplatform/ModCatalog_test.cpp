@@ -25,6 +25,27 @@ private slots:
         QVERIFY(facets.contains(QJsonArray{"project_type:mod"}));
     }
 
+    void projectArtwork()
+    {
+        Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
+        QJsonObject project{{"project_id", "Test"}, {"project_type", "mod"}, {"author", "Example"},
+                            {"downloads", 1500}, {"icon_url", "https://cdn.modrinth.com/data/Test/icon.webp"},
+                            {"featured_gallery", "https://cdn.modrinth.com/data/Test/images/featured.png"},
+                            {"gallery", QJsonArray{"https://cdn.modrinth.com/data/Test/images/second.png",
+                                                   "https://cdn.modrinth.com/data/Test/images/featured.png", "file:///image.png"}}};
+        QJsonObject other{{"project_id", "Other"}, {"project_type", "mod"}, {"icon_url", "https://example.org/icon.jpg"}};
+        QJsonDocument data(QJsonObject{{"hits", QJsonArray{project, other}}});
+        auto projects = catalog.projects(data, {});
+        QCOMPARE(projects.size(), 2);
+        QCOMPARE(projects.first().author, QString("Example"));
+        QCOMPARE(projects.first().downloads, qint64(1500));
+        QCOMPARE(projects.first().icon.fileName(), QString("icon.webp"));
+        QCOMPARE(projects.first().gallery.size(), 2);
+        QCOMPARE(projects.first().gallery.first().fileName(), QString("featured.png"));
+        QVERIFY(projects.last().icon.isEmpty());
+        QVERIFY(projects.last().gallery.isEmpty());
+    }
+
     void modrinthReleases()
     {
         Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
@@ -63,6 +84,7 @@ private slots:
         auto projects = catalog.projects(index, "library");
         QCOMPARE(projects.size(), 1);
         QCOMPARE(projects.first().name, QString("FTB Library"));
+        QCOMPARE(projects.first().icon.host(), QString("media.forgecdn.net"));
         auto versions = QJsonDocument::fromJson(R"({"files":[
             {"name":"2100.1.1","type":"DIRECTORY"},
             {"name":"2101.1.41","type":"DIRECTORY"},

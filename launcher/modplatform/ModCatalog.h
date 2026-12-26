@@ -12,6 +12,10 @@ struct Project {
     QString id;
     QString name;
     QString description;
+    QString author;
+    qint64 downloads;
+    QUrl icon;
+    QList<QUrl> gallery;
 };
 
 struct Release {
