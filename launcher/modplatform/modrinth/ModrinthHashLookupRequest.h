@@ -44,6 +44,8 @@ public:
     static Ptr make(QList<HashLookupData> hashes, Results output) {
         return Ptr(new HashLookupRequest(hashes, output));
     }
+    /// Collects version objects by installed hash. With filters, they are the latest versions that match.
+    static Ptr versions(const QList<HashLookupData> &hashes, const QJsonObject &filters, std::shared_ptr<QJsonObject> output);
 
 protected slots:
     void downloadProgress(qint64 bytesReceived, qint64 bytesTotal) override;
@@ -57,6 +59,8 @@ public slots:
 private:
     QList<HashLookupData> m_hashes;
     Results m_output;
+    QJsonObject m_filters;
+    std::shared_ptr<QJsonObject> m_versions;
     bool m_aborted = false;
 };
 

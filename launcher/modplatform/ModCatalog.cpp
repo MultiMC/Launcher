@@ -1,9 +1,11 @@
 #include "ModCatalog.h"
+#include "minecraft/mod/LocalModParseTask.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QUrlQuery>
 
 namespace ModCatalog {
@@ -42,6 +44,55 @@ static bool validFilename(const QString &name)
 bool available(const QDir &mods, const QString &name)
 {
     return validFilename(name) && !mods.exists(name) && !mods.exists(name + ".disabled");
+}
+
+QString modId(const QFileInfo &jar)
+{
+    LocalModParseTask task(0, Mod::MOD_ZIPFILE, jar);
+    task.run();
+    const auto details = task.result()->details;
+    return details ? details->mod_id : QString();
+}
+
+QMultiMap<QString, QString> enabledMods(const QDir &mods)
+{
+    QMultiMap<QString, QString> files;
+    for (const auto &entry : mods.entryInfoList({"*.jar"}, QDir::Files)) {
+        const auto id = modId(entry);
+        if (!id.isEmpty())
+            files.insert(id, entry.fileName());
+    }
+    return files;
+}
+
+QString replaceMods(const QDir &mods, const QStringList &old, const QString &staged, const QString &name)
+{
+    const auto jar = name.endsWith(".disabled") ? name.left(name.size() - 9) : name;
+    if (!validFilename(jar))
+        return QObject::tr("Invalid filename: %1").arg(name);
+    for (const auto &existing : {jar, jar + ".disabled"}) {
+        if (mods.exists(existing) && !old.contains(existing, Qt::CaseInsensitive))
+            return QObject::tr("%1 already exists.").arg(existing);
+    }
+    QTemporaryDir backup(QDir::cleanPath(mods.absoluteFilePath("../.mod-backup-XXXXXX")));
+    if (!backup.isValid())
+        return QObject::tr("Could not create a temporary folder.");
+    const QDir saved(backup.path());
+    QStringList moved;
+    for (const auto &file : old) {
+        if (!QFile::rename(mods.filePath(file), saved.filePath(file)))
+            break;
+        moved.append(file);
+    }
+    if (moved.size() == old.size() && QFile::rename(staged, mods.filePath(name)))
+        return {};
+    for (const auto &file : moved) {
+        if (!QFile::rename(saved.filePath(file), mods.filePath(file))) {
+            backup.setAutoRemove(false);
+            return QObject::tr("Could not restore %1. A copy is in %2").arg(file, backup.path());
+        }
+    }
+    return QObject::tr("Could not replace the file. It may be in use.");
 }
 
 static QString jsonParameter(const QJsonArray &array)
@@ -168,6 +219,11 @@ QUrl Catalog::versionsUrl(const QString &id) const
     return url;
 }
 
+QUrl ftbReleaseUrl(const QString &id, const QString &version)
+{
+    return QUrl(ftbFiles + id + "/" + version + "/" + id + "-" + version + ".jar");
+}
+
 static QString ftbVersionPrefix(const QString &minecraft)
 {
     static const QRegularExpression legacy(R"(^1\.(\d{2})(?:\.(\d{1,2}))?$)");
@@ -177,6 +233,41 @@ static QString ftbVersionPrefix(const QString &minecraft)
     static const QRegularExpression current(R"(^(\d{2}\.\d+)(?:\.\d+)?$)");
     match = current.match(minecraft);
     return match.hasMatch() ? match.captured(1) + "." : QString();
+}
+
+QString Release::label() const
+{
+    return channel.isEmpty() ? version : version + " (" + channel + ")";
+}
+
+QJsonObject primaryFile(const QJsonObject &version)
+{
+    const auto files = version.value("files").toArray();
+    for (const auto &item : files) {
+        if (item.toObject().value("primary").toBool())
+            return item.toObject();
+    }
+    return files.first().toObject();
+}
+
+nonstd::optional<Release> Catalog::release(const QJsonObject &version, const QString &id) const
+{
+    if (version.value("project_id") != id || !version.value("game_versions").toArray().contains(minecraft)
+        || !version.value("loaders").toArray().contains(loader))
+        return nonstd::nullopt;
+    const auto file = primaryFile(version);
+    const auto name = file.value("filename").toString();
+    const QUrl url(file.value("url").toString(), QUrl::StrictMode);
+    const auto hash = parseSha512(file.value("hashes").toObject().value("sha512").toString().toLatin1());
+    if (!validFilename(name) || hash.isEmpty() || !url.isValid() || url.scheme() != "https" || url.host() != "cdn.modrinth.com")
+        return nonstd::nullopt;
+    int required = 0;
+    for (const auto &dep : version.value("dependencies").toArray()) {
+        if (dep.toObject().value("dependency_type") == "required")
+            ++required;
+    }
+    return Release{version.value("version_number").toString(), name, url, hash, version.value("id").toString(), required,
+                   version.value("version_type").toString()};
 }
 
 QList<Release> Catalog::releases(const QJsonDocument &document, const QString &id) const
@@ -189,39 +280,15 @@ QList<Release> Catalog::releases(const QJsonDocument &document, const QString &i
         for (const auto &version : directories(document)) {
             if (!version.startsWith(prefix))
                 continue;
-            auto filename = id + "-" + version + ".jar";
-            results.prepend(Release{version, filename, QUrl(ftbFiles + id + "/" + version + "/" + filename), {}, {}, 0});
+            const auto url = ftbReleaseUrl(id, version);
+            results.prepend(Release{version, url.fileName(), url, {}, {}, 0, {}});
         }
         return results;
     }
 
     for (const auto &entry : document.array()) {
-        auto version = entry.toObject();
-        if (version.value("project_id") != id || !version.value("game_versions").toArray().contains(minecraft)
-            || !version.value("loaders").toArray().contains(loader))
-            continue;
-        auto files = version.value("files").toArray();
-        if (files.isEmpty())
-            continue;
-        auto file = files.first().toObject();
-        for (const auto &item : files) {
-            if (item.toObject().value("primary").toBool()) {
-                file = item.toObject();
-                break;
-            }
-        }
-        auto name = file.value("filename").toString();
-        QUrl url(file.value("url").toString(), QUrl::StrictMode);
-        auto hash = parseSha512(file.value("hashes").toObject().value("sha512").toString().toLatin1());
-        if (!validFilename(name) || hash.isEmpty() || !url.isValid() || url.scheme() != "https" || url.host() != "cdn.modrinth.com")
-            continue;
-        int required = 0;
-        for (const auto &dep : version.value("dependencies").toArray()) {
-            if (dep.toObject().value("dependency_type") == "required")
-                ++required;
-        }
-        auto label = version.value("version_number").toString() + " (" + version.value("version_type").toString() + ")";
-        results.append(Release{label, name, url, hash, version.value("id").toString(), required});
+        if (const auto match = release(entry.toObject(), id))
+            results.append(*match);
     }
     return results;
 }

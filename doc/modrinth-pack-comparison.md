@@ -26,6 +26,28 @@ An unknown file stays usable. A failed request can be retried without
 discarding known results. The report links to the matched release and
 allows copying a digest. Identifying a file does not make it pack-managed.
 
+## Check for Updates
+
+**Check for Updates** checks the selected mods, or every mod when none are
+selected. The [Modrinth update endpoint](https://docs.modrinth.com/api/operations/getlatestversionsfromhashes/)
+receives installed SHA-512 hashes, the loader and the Minecraft version.
+A release is only updated to releases, a beta to betas or releases, and an
+alpha to any type. Fabric builds on Quilt stay on Fabric builds. A version
+published earlier is only offered when the installed one does not support
+the instance.
+
+FTB mods missing from Modrinth are matched by their release filename and
+confirmed against the SHA-512 published for that release.
+
+Nothing changes until the player confirms the list. All files are
+downloaded and verified in a temporary folder first. Each old file is moved
+aside and restored if the new one cannot be put in place. Disabled mods
+stay disabled. New required dependencies are counted but not installed.
+Symbolic links are left alone.
+
+Download Mods compares the mod ID in the new JAR with the enabled mods and
+asks before replacing another version.
+
 ## Import snapshot
 
 The importer and comparison use the same [client pack format](https://support.modrinth.com/en/articles/8802351-modrinth-modpack-format-mrpack)

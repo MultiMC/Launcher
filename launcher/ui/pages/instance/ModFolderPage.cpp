@@ -28,6 +28,7 @@
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui/dialogs/DownloadModsDialog.h"
 #include "ui/dialogs/ModrinthTools.h"
+#include "ui/dialogs/ModUpdateDialog.h"
 #include "ui/GuiUtil.h"
 
 #include "DesktopServices.h"
@@ -150,6 +151,7 @@ ModFolderPage::ModFolderPage(
     m_mods = mods;
     m_id = id;
     ui->actionDownloadMods->setVisible(id == "mods");
+    ui->actionUpdateMods->setVisible(id == "mods");
     ui->actionIdentifyMods->setVisible(id == "mods");
     ui->actionComparePack->setVisible(id == "mods");
     connect(ui->actionIdentifyMods, &QAction::triggered, this, [this] {
@@ -243,6 +245,7 @@ void ModFolderPage::on_RunningState_changed(bool running)
     m_controlsEnabled = !running;
     ui->actionAdd->setEnabled(m_controlsEnabled);
     ui->actionDownloadMods->setEnabled(m_controlsEnabled);
+    ui->actionUpdateMods->setEnabled(m_controlsEnabled);
     ui->actionIdentifyMods->setEnabled(m_controlsEnabled);
     ui->actionComparePack->setEnabled(m_controlsEnabled);
     ui->actionDisable->setEnabled(m_controlsEnabled);
@@ -309,11 +312,11 @@ bool ModFolderPage::eventFilter(QObject *obj, QEvent *ev)
     return QWidget::eventFilter(obj, ev);
 }
 
-void ModFolderPage::on_actionDownloadMods_triggered()
+nonstd::optional<ModCatalog::Catalog> ModFolderPage::modCatalog(const QString &title)
 {
     auto instance = dynamic_cast<MinecraftInstance *>(m_inst);
     if (!instance || !m_controlsEnabled || m_id != "mods")
-        return;
+        return nonstd::nullopt;
 
     auto profile = instance->getPackProfile();
     auto game = profile->getComponent("net.minecraft");
@@ -326,14 +329,38 @@ void ModFolderPage::on_actionDownloadMods_triggered()
     };
     for (auto it = loaders.cbegin(); it != loaders.cend(); ++it) {
         auto component = profile->getComponent(it.key());
-        if (component && component->isEnabled() && !minecraft.isEmpty()) {
-            DownloadModsDialog dialog(instance, *m_mods, minecraft, it.value(), this);
-            dialog.exec();
-            return;
-        }
+        if (component && component->isEnabled() && !minecraft.isEmpty())
+            return ModCatalog::Catalog{ModCatalog::Source::Modrinth, minecraft, it.value()};
     }
-    QMessageBox::information(this, tr("Download Mods"),
+    QMessageBox::information(this, title,
         tr("Select a Minecraft version and install Fabric, Forge, NeoForge or Quilt on the Version page first."));
+    return nonstd::nullopt;
+}
+
+void ModFolderPage::on_actionDownloadMods_triggered()
+{
+    if (const auto catalog = modCatalog(tr("Download Mods"))) {
+        DownloadModsDialog dialog(m_inst, *m_mods, catalog->minecraft, catalog->loader, this);
+        dialog.exec();
+    }
+}
+
+void ModFolderPage::on_actionUpdateMods_triggered()
+{
+    const auto catalog = modCatalog(tr("Check for Updates"));
+    if (!catalog)
+        return;
+    QStringList files;
+    const auto selection = m_filterModel->mapSelectionToSource(ui->modTreeView->selectionModel()->selection());
+    for (const auto &index : selection.indexes()) {
+        if (index.column() == 0)
+            files.append(m_mods->at(index.row()).filename().fileName());
+    }
+    if (files.isEmpty()) {
+        for (const auto &mod : m_mods->allMods())
+            files.append(mod.filename().fileName());
+    }
+    updateMods(this, m_inst, *m_mods, *catalog, files);
 }
 
 void ModFolderPage::on_actionAdd_triggered()

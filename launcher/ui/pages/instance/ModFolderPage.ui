@@ -85,6 +85,7 @@
    </attribute>
    <addaction name="actionAdd"/>
    <addaction name="actionDownloadMods"/>
+   <addaction name="actionUpdateMods"/>
    <addaction name="actionIdentifyMods"/>
    <addaction name="actionComparePack"/>
    <addaction name="separator"/>
@@ -108,6 +109,14 @@
    </property>
    <property name="toolTip">
     <string>Find and install mods for this instance</string>
+   </property>
+  </action>
+  <action name="actionUpdateMods">
+   <property name="text">
+    <string>Check for Updates</string>
+   </property>
+   <property name="toolTip">
+    <string>Update the selected mods, or all mods if none are selected</string>
    </property>
   </action>
   <action name="actionIdentifyMods">

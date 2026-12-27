@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPixmapCache>
 #include <QPushButton>
@@ -402,7 +403,7 @@ void DownloadModsDialog::selectProject(int row)
             return;
         }
         for (const auto &release : m_releases)
-            m_versions->addItem(release.version);
+            m_versions->addItem(release.label());
     });
 }
 
@@ -478,9 +479,24 @@ void DownloadModsDialog::install()
         m_install->setEnabled(false);
         return;
     }
-    if (m_instance->isRunning() || !available(m_mods.dir(), release.filename)
-        || !QFile::rename(path, m_mods.dir().filePath(release.filename))) {
-        m_status->setText(tr("Could not install %1. Check for an existing file.").arg(release.filename));
+    const auto id = modId(QFileInfo(path));
+    const QStringList copies = id.isEmpty() ? QStringList() : enabledMods(m_mods.dir()).values(id);
+    if (!copies.isEmpty()) {
+        QMessageBox question(QMessageBox::Question, tr("Replace installed mod?"),
+            tr("Another version of this mod is installed:\n%1\n\nReplace it with %2?").arg(copies.join('\n'), release.filename),
+            QMessageBox::Cancel, this);
+        auto replace = question.addButton(tr("Replace"), QMessageBox::AcceptRole);
+        question.exec();
+        if (question.clickedButton() != replace) {
+            m_status->setText(tr("No changes made."));
+            return;
+        }
+    }
+    if (m_instance->isRunning())
+        return;
+    const auto error = replaceMods(m_mods.dir(), copies, path, release.filename);
+    if (!error.isEmpty()) {
+        m_status->setText(tr("Could not install %1. %2").arg(release.filename, error));
         return;
     }
     m_mods.update();
@@ -537,12 +553,18 @@ void DownloadModsDialog::importMods(const QString &folder)
     if (files.isEmpty() || m_instance->isRunning())
         return;
     int copied = 0;
+    auto installed = enabledMods(m_mods.dir());
     for (const auto &file : files) {
-        auto name = QFileInfo(file).fileName();
-        if (available(m_mods.dir(), name) && QFile::copy(file, m_mods.dir().filePath(name)))
-            ++copied;
+        const auto name = QFileInfo(file).fileName();
+        const auto id = modId(QFileInfo(file));
+        if (!available(m_mods.dir(), name) || (!id.isEmpty() && installed.contains(id))
+            || !QFile::copy(file, m_mods.dir().filePath(name)))
+            continue;
+        ++copied;
+        if (!id.isEmpty())
+            installed.insert(id, name);
     }
     m_mods.update();
     selectRelease(m_versions->currentIndex());
-    m_status->setText(tr("Copied %1 of %2 mods. Existing files are kept.").arg(copied).arg(files.size()));
+    m_status->setText(tr("Copied %1 of %2 mods. Mods you already have are kept.").arg(copied).arg(files.size()));
 }

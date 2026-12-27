@@ -27,6 +27,43 @@ Identities cachedIdentities()
     return matches;
 }
 
+static void writeIdentities(const Identities &identities)
+{
+    QJsonObject cache;
+    for (auto it = identities.begin(); it != identities.end(); ++it) {
+        cache.insert(it.key(), QJsonObject{{"project", it->projectId}, {"id", it->versionId},
+                                           {"version", it->version}, {"title", it->title}});
+    }
+    try {
+        Json::write(cache, cachePath);
+    } catch (const Exception &e) {
+        qWarning() << "Could not save the mod lookup cache:" << e.cause();
+    }
+}
+
+void rememberIdentities(const Identities &added)
+{
+    if (added.isEmpty())
+        return;
+    auto identities = cachedIdentities();
+    for (auto it = added.begin(); it != added.end(); ++it)
+        identities.insert(it.key(), it.value());
+    writeIdentities(identities);
+}
+
+QList<HashLookupData> hashMods(const QDir &mods)
+{
+    QList<HashLookupData> results;
+    for (const auto &entry : mods.entryInfoList({"*.jar", "*.jar.disabled"}, QDir::Files | QDir::NoSymLinks)) {
+        try {
+            results.append(HashLookupData{entry, sha512(entry.filePath())});
+        } catch (const Exception &) {
+            results.append(HashLookupData{entry, {}});
+        }
+    }
+    return results;
+}
+
 IdentifyTask::IdentifyTask(const QDir &mods) : m_mods(mods)
 {
 }
@@ -51,18 +88,7 @@ void IdentifyTask::executeTask()
         else
             lookup();
     });
-    const auto mods = m_mods;
-    watcher->setFuture(QtConcurrent::run([mods] {
-        QList<HashLookupData> results;
-        for (const auto &entry : mods.entryInfoList({"*.jar", "*.jar.disabled"}, QDir::Files | QDir::NoSymLinks)) {
-            try {
-                results.append(HashLookupData{entry, sha512(entry.filePath())});
-            } catch (const Exception &) {
-                results.append(HashLookupData{entry, {}});
-            }
-        }
-        return results;
-    }));
+    watcher->setFuture(QtConcurrent::run(hashMods, m_mods));
 }
 
 void IdentifyTask::lookup()
@@ -140,20 +166,10 @@ void IdentifyTask::finish()
             titles.insert(project.value("id").toString(), project.value("title").toString());
         }
     }
-    QJsonObject cache;
-    for (auto it = matches.begin(); it != matches.end(); ++it) {
-        auto &id = it.value();
+    for (auto &id : matches)
         id.title = titles.value(id.projectId, id.title);
-        cache.insert(it.key(), QJsonObject{{"project", id.projectId}, {"id", id.versionId},
-                                           {"version", id.version}, {"title", id.title}});
-    }
-    if (m_results || !m_titles.isEmpty()) {
-        try {
-            Json::write(cache, cachePath);
-        } catch (const Exception &e) {
-            logWarning(e.cause());
-        }
-    }
+    if (m_results || !m_titles.isEmpty())
+        writeIdentities(matches);
     emitSucceeded();
 }
 

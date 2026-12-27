@@ -691,6 +691,8 @@ set(LOGIC_SOURCES
     ${ATLAUNCHER_SOURCES}
     modplatform/ModCatalog.cpp
     modplatform/ModCatalog.h
+    modplatform/ModUpdateTask.cpp
+    modplatform/ModUpdateTask.h
     ${MODRINTH_SOURCES}
 )
 
@@ -933,6 +935,8 @@ SET(LAUNCHER_SOURCES
     ui/dialogs/VersionSelectDialog.h
     ui/dialogs/CreateShortcutDialog.cpp
     ui/dialogs/CreateShortcutDialog.h
+    ui/dialogs/ModUpdateDialog.cpp
+    ui/dialogs/ModUpdateDialog.h
     ui/dialogs/ModrinthTools.cpp
     ui/dialogs/ModrinthTools.h
     ui/dialogs/DownloadModsDialog.cpp

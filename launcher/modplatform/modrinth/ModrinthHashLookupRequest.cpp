@@ -22,6 +22,17 @@ HashLookupRequest::HashLookupRequest(QList<HashLookupData> hashes, Results outpu
     m_status = Job_NotStarted;
 }
 
+HashLookupRequest::Ptr HashLookupRequest::versions(const QList<HashLookupData> &hashes, const QJsonObject &filters,
+                                                   std::shared_ptr<QJsonObject> output)
+{
+    auto request = make(hashes, nullptr);
+    request->m_filters = filters;
+    request->m_versions = output;
+    if (!filters.isEmpty())
+        request->m_url = "https://api.modrinth.com/v2/version_files/update";
+    return request;
+}
+
 void HashLookupRequest::startImpl()
 {
     m_aborted = false;
@@ -31,7 +42,7 @@ void HashLookupRequest::startImpl()
     request.setHeader(QNetworkRequest::UserAgentHeader, BuildConfig.USER_AGENT_UNCACHED);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
 
-    QJsonObject requestObject;
+    auto requestObject = m_filters;
     QSet<QString> hashes;
 
     for (const auto &data : m_hashes) {
@@ -106,7 +117,12 @@ void HashLookupRequest::downloadFinished()
     }
     try {
         auto root = Json::requireObject(Json::requireDocument(reply->readAll()));
-        *m_output += parse(m_hashes, root);
+        if (m_versions) {
+            for (auto it = root.begin(); it != root.end(); ++it)
+                m_versions->insert(it.key(), it.value());
+        } else {
+            *m_output += parse(m_hashes, root);
+        }
         m_status = Job_Finished;
         emit succeeded(m_index_within_job);
     } catch (const Json::JsonException &e) {

@@ -19,6 +19,7 @@
 #include <QSortFilterProxyModel>
 
 #include "minecraft/MinecraftInstance.h"
+#include "modplatform/ModCatalog.h"
 #include "ui/pages/BasePage.h"
 
 #include <Application.h>
@@ -75,6 +76,9 @@ protected:
     bool modListFilter(QKeyEvent *ev);
     QMenu * createPopupMenu() override;
 
+private:
+    nonstd::optional<ModCatalog::Catalog> modCatalog(const QString &title);
+
 protected:
     BaseInstance *m_inst = nullptr;
 
@@ -101,6 +105,7 @@ slots:
     void on_RunningState_changed(bool running);
     void on_actionAdd_triggered();
     void on_actionDownloadMods_triggered();
+    void on_actionUpdateMods_triggered();
     void on_actionRemove_triggered();
     void on_actionEnable_triggered();
     void on_actionDisable_triggered();

@@ -16,6 +16,8 @@ struct Identity
 
 using Identities = QMap<QString, Identity>;
 Identities cachedIdentities();
+void rememberIdentities(const Identities &added);
+QList<HashLookupData> hashMods(const QDir &mods);
 
 class IdentifyTask : public Task
 {

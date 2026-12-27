@@ -1,4 +1,6 @@
-#include "ModCatalog.h"
+#include "ModUpdateTask.h"
+#include "FileSystem.h"
+#include <JlCompress.h>
 #include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -11,7 +13,118 @@ using namespace ModCatalog;
 class ModCatalogTest : public QObject
 {
     Q_OBJECT
+
+    static QString hash(char c)
+    {
+        return QString(128, c);
+    }
+
+    static QJsonObject version(char c, const QString &number, const QString &date, const QString &type = "release",
+                               const QString &project = "example")
+    {
+        QJsonObject file{{"filename", "mod-" + number + ".jar"}, {"primary", true},
+                         {"url", "https://cdn.modrinth.com/data/example/mod.jar"}, {"hashes", QJsonObject{{"sha512", hash(c)}}}};
+        return {{"project_id", project}, {"id", number}, {"version_number", number}, {"version_type", type},
+                {"date_published", date + "T10:00:00.123456Z"}, {"game_versions", QJsonArray{"1.21.1"}},
+                {"loaders", QJsonArray{"fabric"}}, {"files", QJsonArray{file}}};
+    }
+
+    static bool writeMod(const QDir &folder, const QString &name, const QString &metadata, const QByteArray &contents)
+    {
+        QTemporaryDir source;
+        FS::write(QDir(source.path()).filePath(metadata), contents);
+        return JlCompress::compressDir(folder.filePath(name), source.path());
+    }
+
 private slots:
+    void findUpdates()
+    {
+        const Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
+        const QList<Modrinth::HashLookupData> files = {{QFileInfo("old.jar.disabled"), hash('c')}, {QFileInfo("mod.jar"), hash('a')}};
+        const QStringList all = {"old.jar.disabled", "mod.jar"};
+        QJsonObject installed{{hash('a'), version('a', "1.1", "2026-02-01")}, {hash('c'), version('c', "1.0", "2026-01-01")}};
+        auto next = version('b', "1.2", "2026-03-01");
+        next["dependencies"] = QJsonArray{QJsonObject{{"project_id", "library"}, {"dependency_type", "required"}},
+                                          QJsonObject{{"project_id", "extra"}, {"dependency_type", "optional"}}};
+        QJsonObject latest{{hash('a'), next}, {hash('c'), next}};
+
+        auto updates = modrinthUpdates(files, all, installed, latest, catalog);
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates.first().file.fileName(), QString("mod.jar"));
+        QCOMPARE(updates.first().installed, QString("1.1"));
+        QCOMPARE(updates.first().release.filename, QString("mod-1.2.jar"));
+        QCOMPARE(updates.first().newDependencies, 1);
+
+        updates = modrinthUpdates(files, {"old.jar.disabled"}, installed, latest, catalog);
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates.first().file.fileName(), QString("old.jar.disabled"));
+
+        latest = {{hash('a'), version('a', "1.1", "2026-02-01")}, {hash('c'), version('a', "1.1", "2026-02-01")}};
+        QVERIFY(modrinthUpdates(files, all, installed, latest, catalog).isEmpty());
+    }
+
+    void noDowngrades()
+    {
+        const Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
+        const QList<Modrinth::HashLookupData> files = {{QFileInfo("mod.jar"), hash('a')}};
+        auto current = version('a', "2.0", "2026-02-01");
+        const QJsonObject latest{{hash('a'), version('b', "1.0", "2026-01-01")}};
+        auto count = [&] { return modrinthUpdates(files, {"mod.jar"}, {{hash('a'), current}}, latest, catalog).size(); };
+        QCOMPARE(count(), 0);
+        current["game_versions"] = QJsonArray{"1.21.4"};
+        QCOMPARE(count(), 1);
+        auto other = version('d', "2.0", "2026-02-01")["files"].toArray();
+        other.append(QJsonObject{{"hashes", QJsonObject{{"sha512", hash('a')}}}});
+        current["files"] = other;
+        QCOMPARE(count(), 0);
+    }
+
+    void updateChannels()
+    {
+        auto channels = [](const QString &type) { return updateGroup({{"version_type", type}}, "fabric").channels; };
+        QCOMPARE(channels("release"), QStringList({"release"}));
+        QCOMPARE(channels("beta"), QStringList({"release", "beta"}));
+        QCOMPARE(channels("alpha"), QStringList({"release", "beta", "alpha"}));
+        QCOMPARE(updateGroup({{"loaders", QJsonArray{"fabric"}}}, "quilt").loader, QString("fabric"));
+        QCOMPARE(updateGroup({{"loaders", QJsonArray{"fabric", "quilt"}}}, "quilt").loader, QString("quilt"));
+        QCOMPARE(updateGroup({{"loaders", QJsonArray{"fabric"}}}, "forge").loader, QString("forge"));
+    }
+
+    void otherVersionInstalled()
+    {
+        QTemporaryDir folder;
+        QDir mods(folder.path());
+        QVERIFY(writeMod(mods, "old.jar", "fabric.mod.json", R"({"schemaVersion":1,"id":"example","version":"1"})"));
+        QVERIFY(writeMod(mods, "older.jar.disabled", "fabric.mod.json", R"({"schemaVersion":1,"id":"example","version":"0"})"));
+        QVERIFY(writeMod(mods, "neo.jar", "META-INF/neoforge.mods.toml", "[[mods]]\nmodId=\"neo\"\nversion=\"1\"\n"));
+        const auto installed = enabledMods(mods);
+        QCOMPARE(installed.values("example"), QList<QString>({"old.jar"}));
+        QCOMPARE(installed.values("neo"), QList<QString>({"neo.jar"}));
+    }
+
+    void replaceFiles()
+    {
+        QTemporaryDir folder;
+        QDir root(folder.path());
+        QDir mods(root.filePath("mods"));
+        const auto staged = root.filePath("staged.jar");
+        FS::write(mods.filePath("old.jar"), "old");
+        FS::write(mods.filePath("other.jar"), "other");
+        FS::write(staged, "new");
+        QVERIFY(!replaceMods(mods, {"old.jar"}, staged, "other.jar").isEmpty());
+        QVERIFY(!replaceMods(mods, {"old.jar"}, staged, "../new.jar").isEmpty());
+        QVERIFY(!replaceMods(mods, {"old.jar"}, root.filePath("missing.jar"), "new.jar").isEmpty());
+        QVERIFY(!replaceMods(mods, {"old.jar", "missing.jar"}, staged, "new.jar").isEmpty());
+        QCOMPARE(FS::read(mods.filePath("old.jar")), QByteArray("old"));
+        QCOMPARE(mods.entryList(QDir::Files).size(), 2);
+        QCOMPARE(replaceMods(mods, {"old.jar"}, staged, "new.jar.disabled"), QString());
+        QCOMPARE(mods.entryList(QDir::Files), QStringList({"new.jar.disabled", "other.jar"}));
+        FS::write(staged, "newer");
+        QCOMPARE(replaceMods(mods, {"new.jar.disabled"}, staged, "new.jar.disabled"), QString());
+        QCOMPARE(FS::read(mods.filePath("new.jar.disabled")), QByteArray("newer"));
+        QCOMPARE(root.entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot), QStringList({"mods"}));
+    }
+
     void modrinthQuery()
     {
         Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
