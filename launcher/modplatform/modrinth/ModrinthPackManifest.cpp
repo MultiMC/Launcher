@@ -63,6 +63,11 @@ bool File::isMod() const
     return path.startsWith("mods/") && path.endsWith(".jar", Qt::CaseInsensitive);
 }
 
+bool File::canToggle() const
+{
+    return isMod() || path.startsWith("resourcepacks/") || path.startsWith("shaderpacks/") || path.startsWith("texturepacks/");
+}
+
 void File::readConfigText(const QString &filename, qint64 &budget)
 {
     if (!path.startsWith("config/") && !path.startsWith("defaultconfigs/") && path != "options.txt")
@@ -84,9 +89,13 @@ static File fileAt(const QString &path)
 {
     File file;
     file.path = checkedPath(path);
-    if (file.path.startsWith("mods/") && file.path.endsWith(".jar.disabled", Qt::CaseInsensitive)) {
-        file.path.chop(9);
-        file.disabled = true;
+    if (file.path.endsWith(".disabled")) {
+        auto enabled = file;
+        enabled.path.chop(9);
+        if (enabled.canToggle()) {
+            enabled.disabled = true;
+            return enabled;
+        }
     }
     return file;
 }
@@ -144,12 +153,48 @@ static File indexedFile(const QJsonObject &entry)
     return file;
 }
 
-static void insertFile(PackManifest &pack, const File &file)
+// A disabled file sharing its name with an enabled one is listed under its full name.
+static File separateCopy(File file)
 {
+    file.path = file.diskPath();
+    file.disabled = false;
+    return file;
+}
+
+static void insertFile(PackManifest &pack, File file)
+{
+    const auto diskPath = file.diskPath();
+    if (pack.files.contains(diskPath) && pack.files[diskPath].diskPath() == diskPath) {
+        file = separateCopy(file);
+    } else if (pack.files.contains(file.path) && pack.files[file.path].diskPath() != diskPath) {
+        if (file.disabled)
+            file = separateCopy(file);
+        else
+            pack.files.insert(file.path + ".disabled", separateCopy(pack.files.take(file.path)));
+    }
     const auto existing = pack.files.constFind(file.path);
-    if (existing != pack.files.cend() && (existing->source == file.source || existing->diskPath() != file.diskPath()))
+    if (existing != pack.files.cend() && existing->source == file.source
+        && (existing->sha512 != file.sha512 || existing->hash != file.hash))
         throw Exception(QObject::tr("Conflicting files in pack: %1").arg(file.path));
     pack.files.insert(file.path, file);
+}
+
+void PackManifest::mergeCaseVariants()
+{
+    const QStringList layers = {"index", "overrides", "client-overrides"};
+    QMap<QString, QString> destinations;
+    for (const auto &path : files.keys()) {
+        const auto key = files[path].diskPath().normalized(QString::NormalizationForm_C).toCaseFolded();
+        const auto other = destinations.value(key);
+        if (other.isEmpty()) {
+            destinations.insert(key, path);
+        } else if (layers.indexOf(files[path].source) > layers.indexOf(files[other].source)) {
+            files.remove(other);
+            destinations.insert(key, path);
+        } else {
+            files.remove(path);
+        }
+    }
 }
 
 PackManifest PackManifest::readArchive(const QString &path, const QDir &extracted)
@@ -188,13 +233,9 @@ PackManifest PackManifest::readArchive(const QString &path, const QDir &extracte
             insertFile(pack, file);
         }
     }
-    QSet<QString> destinations;
-    for (const auto &file : pack.files) {
-        const auto key = file.diskPath().normalized(QString::NormalizationForm_C).toCaseFolded();
-        if (destinations.contains(key))
-            throw Exception(QObject::tr("Conflicting destinations in pack: %1").arg(file.diskPath()));
-        destinations.insert(key);
-    }
+    const bool caseInsensitive = extracted.exists("MODRINTH.INDEX.JSON");
+    if (caseInsensitive)
+        pack.mergeCaseVariants();
     auto budget = textBudget;
     for (auto &file : pack.files) {
         if (file.source != "index")

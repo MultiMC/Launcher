@@ -155,6 +155,8 @@ static QString describe(const File &file)
 {
     if (file.path.isEmpty())
         return QObject::tr("Absent");
+    if (file.unreadable)
+        return file.path + "\n" + QObject::tr("Cannot be read");
     return file.path + "\n" + (file.disabled ? QObject::tr("Disabled · ") : QString()) + file.sha512.left(12);
 }
 
@@ -195,7 +197,6 @@ static void showComparison(QWidget *parent, const Comparison &data)
         }
         previews->setVisible(show);
     });
-    QTreeWidgetItem *firstConflict = nullptr;
     int conflicts = 0;
     int changed = 0;
     auto append = [&](Decision decision, const QStringList &values, QString action) {
@@ -203,8 +204,7 @@ static void showComparison(QWidget *parent, const Comparison &data)
         for (int i = 0; i < values.size(); ++i)
             row->setToolTip(i + 1, values[i]);
         if (decision == Decision::Conflict || decision == Decision::Review) {
-            if (!firstConflict || decision == Decision::Conflict)
-                firstConflict = row;
+            row->setData(0, Qt::UserRole, decision == Decision::Conflict ? 2 : 1);
             ++conflicts;
             row->setIcon(0, report.style()->standardIcon(QStyle::SP_MessageBoxWarning));
         }
@@ -226,6 +226,8 @@ static void showComparison(QWidget *parent, const Comparison &data)
         if (change.decision == Decision::Unchanged)
             continue;
         auto action = recommendation(change.decision, change.incoming.path.isEmpty(), change.base.path.isEmpty());
+        if (change.local.unreadable)
+            action = QObject::tr("Check file");
         if (change.preserveToggle && change.decision == Decision::TakeIncoming)
             action += change.local.disabled ? QObject::tr("\nKeep disabled") : QObject::tr("\nKeep enabled");
         auto row = append(change.decision, {describe(change.base), describe(change.local), describe(change.incoming)}, action);
@@ -240,7 +242,13 @@ static void showComparison(QWidget *parent, const Comparison &data)
         .arg(data.base.name, data.base.version, data.incoming.name, data.incoming.version).arg(changed).arg(conflicts));
     report.table->setSortingEnabled(true);
     report.table->sortByColumn(0, Qt::AscendingOrder);
-    report.table->setCurrentItem(firstConflict ? firstConflict : report.table->topLevelItem(0));
+    auto first = report.table->topLevelItem(0);
+    for (int i = 1; i < report.table->topLevelItemCount(); ++i) {
+        auto row = report.table->topLevelItem(i);
+        if (row->data(0, Qt::UserRole).toInt() > first->data(0, Qt::UserRole).toInt())
+            first = row;
+    }
+    report.table->setCurrentItem(first);
     report.exec();
 }
 

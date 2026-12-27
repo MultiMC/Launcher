@@ -33,7 +33,9 @@ reader. It extracts the selected archive into a temporary folder with a
 4 GiB unpacked size limit. It excludes server-only files, treats optional
 client downloads as disabled, and layers common overrides followed by
 client overrides. A more specific override wins at the same destination.
-Conflicting enabled and disabled destinations are rejected.
+Enabled and disabled copies of the same file are both kept. On a
+case-insensitive filesystem, names differing only by case are one file and
+the more specific layer wins.
 
 After successful download verification, the importer atomically writes
 `modrinth-pack.json` beside `instance.cfg` in the staging directory. Schema 1
@@ -63,6 +65,11 @@ mods, pair unique equal digests first, then identical paths, then unique
 project IDs from the recognition cache or Modrinth download URLs.
 Ambiguous replacements are flagged for review. A filename pattern alone
 cannot establish that two different releases belong to the same project.
+An unidentified mod added by the player only flags an incoming mod whose
+filename matches up to the version number.
+
+Symbolic links are followed for reading. A local path that cannot be read
+is flagged on its own row and the rest of the comparison continues.
 
 | First matching condition | Recommendation |
 | --- | --- |

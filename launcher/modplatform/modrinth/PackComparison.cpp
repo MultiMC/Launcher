@@ -3,7 +3,9 @@
 #include "Exception.h"
 
 #include <QDirIterator>
+#include <QRegularExpression>
 #include <QTemporaryDir>
+#include <algorithm>
 
 namespace Modrinth {
 
@@ -68,7 +70,33 @@ static Change compare(const File &base, const File &local, const File &incoming)
         action = Decision::TakeIncoming;
     if (keepToggle && contents(local) == contents(incoming))
         action = Decision::KeepLocal;
+    if (local.unreadable)
+        action = Decision::Review;
     return {base, local, incoming, action, keepToggle};
+}
+
+static QString nameWithoutVersion(const File &file)
+{
+    static const QRegularExpression separator("[^a-z0-9]+");
+    static const QRegularExpression digit("[0-9]");
+    static const QStringList loaders = {"fabric", "forge", "neoforge", "quilt"};
+    QStringList name;
+    for (const auto &word : QFileInfo(file.path).completeBaseName().toLower().split(separator, QString::SkipEmptyParts)) {
+        if (word.contains(digit))
+            break;
+        name.append(word);
+    }
+    while (name.size() > 1 && loaders.contains(name.last()))
+        name.removeLast();
+    return name.join(' ');
+}
+
+static bool mayReplace(const File &local, const File &added)
+{
+    if (!local.project.isEmpty() && !added.project.isEmpty())
+        return local.project == added.project;
+    const auto name = nameWithoutVersion(local);
+    return !name.isEmpty() && name == nameWithoutVersion(added);
 }
 
 QList<Change> compareFiles(const PackManifest &base, const PackManifest &local, const PackManifest &incoming)
@@ -80,6 +108,7 @@ QList<Change> compareFiles(const PackManifest &base, const PackManifest &local, 
     const auto overlaps = pairFiles(extra, added);
     QList<Change> changes;
     QSet<QString> unmatchedProjects;
+    QList<File> unmatchedLocal;
     for (const auto &file : base.files) {
         const auto current = onDisk.value(file.path);
         const auto candidate = next.value(file.path);
@@ -90,33 +119,39 @@ QList<Change> compareFiles(const PackManifest &base, const PackManifest &local, 
     for (const auto &file : extra) {
         const auto candidate = overlaps.value(file.path);
         if (file.isMod() && candidate.path.isEmpty())
-            unmatchedProjects.insert(file.project);
+            unmatchedLocal.append(file);
         changes.append(compare({}, file, candidate));
     }
     for (const auto &file : added) {
         auto change = compare({}, {}, file);
-        if (file.isMod() && !unmatchedProjects.isEmpty()
-            && (file.project.isEmpty() || unmatchedProjects.contains(QString()) || unmatchedProjects.contains(file.project)))
+        const bool replacesPackMod = !unmatchedProjects.isEmpty()
+            && (file.project.isEmpty() || unmatchedProjects.contains(QString()) || unmatchedProjects.contains(file.project));
+        const bool replacesLocalMod = std::any_of(unmatchedLocal.cbegin(), unmatchedLocal.cend(),
+                                                  [&file](const File &local) { return mayReplace(local, file); });
+        if (file.isMod() && (replacesPackMod || replacesLocalMod))
             change.decision = Decision::Review;
         changes.append(change);
     }
     return changes;
 }
 
-static void addLocal(PackManifest &local, const QDir &game, const QString &path, bool disabled)
+static bool addLocal(PackManifest &local, const QDir &game, const QString &path, bool disabled)
 {
     File file;
     file.path = path;
     file.disabled = disabled;
     const QFileInfo info(game.filePath(file.diskPath()));
     if (!info.exists() && !info.isSymLink())
-        return;
-    if (!info.isFile() || info.isSymLink() || !info.canonicalFilePath().startsWith(game.canonicalPath() + '/'))
-        throw Exception(QObject::tr("Cannot compare this path safely: %1").arg(file.diskPath()));
-    if (local.files.contains(file.path))
-        throw Exception(QObject::tr("Both enabled and disabled copies exist: %1").arg(file.path));
-    file.sha512 = sha512(info.filePath());
+        return false;
+    try {
+        if (!info.isFile())
+            throw Exception(QObject::tr("Not a file: %1").arg(file.diskPath()));
+        file.sha512 = sha512(info.filePath());
+    } catch (const Exception &) {
+        file.unreadable = true;
+    }
     local.files.insert(file.path, file);
+    return true;
 }
 
 Comparison comparePacks(const QDir &instance, const QDir &game, const QMap<QString, QString> &components,
@@ -143,11 +178,11 @@ Comparison comparePacks(const QDir &instance, const QDir &game, const QMap<QStri
             if (identities.contains(file.sha512))
                 file.project = identities.value(file.sha512).projectId;
             paths.insert(file.path);
-            if (file.isMod() || file.disabled)
+            if (file.canToggle() || file.disabled)
                 toggleable.insert(file.path);
         }
     }
-    QDirIterator it(game.absoluteFilePath("mods"), {"*.jar", "*.jar.disabled"}, QDir::Files | QDir::NoSymLinks,
+    QDirIterator it(game.absoluteFilePath("mods"), {"*.jar", "*.jar.disabled"}, QDir::Files,
                     QDirIterator::Subdirectories);
     while (it.hasNext()) {
         auto path = game.relativeFilePath(it.next());
@@ -157,12 +192,19 @@ Comparison comparePacks(const QDir &instance, const QDir &game, const QMap<QStri
         toggleable.insert(path);
     }
     for (const auto &path : paths) {
-        addLocal(result.local, game, path, false);
-        if (toggleable.contains(path))
+        const bool enabled = addLocal(result.local, game, path, false);
+        const auto disabledPath = path + ".disabled";
+        if (!toggleable.contains(path) || paths.contains(disabledPath))
+            continue;
+        if (enabled)
+            addLocal(result.local, game, disabledPath, false);
+        else
             addLocal(result.local, game, path, true);
     }
     auto budget = PackManifest::textBudget;
     for (auto &file : result.local.files) {
+        if (file.unreadable)
+            continue;
         file.project = identities.value(file.sha512).projectId;
         file.readConfigText(game.filePath(file.diskPath()), budget);
     }

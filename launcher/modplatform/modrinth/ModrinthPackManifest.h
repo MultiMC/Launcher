@@ -32,6 +32,7 @@ struct File
     QString text;
     bool optional = false;
     bool disabled = false;
+    bool unreadable = false;
 
     QCryptographicHash::Algorithm hashAlgorithm = QCryptographicHash::Sha512;
     QByteArray hash;
@@ -40,6 +41,7 @@ struct File
 
     QString diskPath() const;
     bool isMod() const;
+    bool canToggle() const;
     void readConfigText(const QString &filename, qint64 &budget);
 };
 
@@ -58,6 +60,7 @@ struct PackManifest
     static PackManifest load(const QDir &instance);
     static QString snapshotPath(const QDir &instance);
     void save(const QDir &instance) const;
+    void mergeCaseVariants();
     void installOverrides(const QDir &extracted, const QDir &game) const;
 };
 
