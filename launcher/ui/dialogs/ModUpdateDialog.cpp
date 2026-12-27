@@ -47,7 +47,7 @@ static QList<Update> chooseUpdates(QWidget *parent, const QList<Update> &updates
         const auto file = update.file.fileName();
         QStringList notes;
         if (file.endsWith(".disabled"))
-            notes.append(QObject::tr("Stays disabled"));
+            notes.append(QObject::tr("Disabled"));
         if (update.newDependencies)
             notes.append(QObject::tr("New dependencies to install: %1").arg(update.newDependencies));
         auto row = new QTreeWidgetItem(table, {names.value(file, file), update.installed, update.release.label(), notes.join(", ")});
