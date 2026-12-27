@@ -330,7 +330,7 @@ nonstd::optional<ModCatalog::Catalog> ModFolderPage::modCatalog(const QString &t
     for (auto it = loaders.cbegin(); it != loaders.cend(); ++it) {
         auto component = profile->getComponent(it.key());
         if (component && component->isEnabled() && !minecraft.isEmpty())
-            return ModCatalog::Catalog{ModCatalog::Source::Modrinth, minecraft, it.value()};
+            return ModCatalog::Catalog{minecraft, it.value()};
     }
     QMessageBox::information(this, title,
         tr("Select a Minecraft version and install Fabric, Forge, NeoForge or Quilt on the Version page first."));

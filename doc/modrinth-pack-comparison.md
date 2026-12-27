@@ -36,9 +36,6 @@ alpha to any type. Fabric builds on Quilt stay on Fabric builds. A version
 published earlier is only offered when the installed one does not support
 the instance.
 
-FTB mods missing from Modrinth are matched by their release filename and
-confirmed against the SHA-512 published for that release.
-
 Nothing changes until the player confirms the list. All files are
 downloaded and verified in a temporary folder first. Each old file is moved
 aside and restored if the new one cannot be put in place. Disabled mods

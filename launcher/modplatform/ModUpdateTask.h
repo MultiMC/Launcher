@@ -42,21 +42,9 @@ protected:
     void executeTask() override;
 
 private:
-    struct FtbMod
-    {
-        Modrinth::HashLookupData file;
-        QString id;
-        QString version;
-        QByteArray index;
-        QByteArray checksum;
-        Release release;
-    };
-
-    void runJob(NetJob *job, bool required, std::function<void()> next);
+    void runJob(NetJob *job, std::function<void()> next);
     void findInstalled();
     void findLatest();
-    void findFtb();
-    void findFtbChecksums();
     void finish();
 
     QDir m_mods;
@@ -67,7 +55,6 @@ private:
     QList<Modrinth::HashLookupData> m_files;
     std::shared_ptr<QJsonObject> m_installed = std::make_shared<QJsonObject>();
     std::shared_ptr<QJsonObject> m_latest = std::make_shared<QJsonObject>();
-    QList<std::shared_ptr<FtbMod>> m_ftb;
 };
 
 }

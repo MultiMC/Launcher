@@ -39,7 +39,7 @@ class ModCatalogTest : public QObject
 private slots:
     void findUpdates()
     {
-        const Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
+        const Catalog catalog{"1.21.1", "fabric"};
         const QList<Modrinth::HashLookupData> files = {{QFileInfo("old.jar.disabled"), hash('c')}, {QFileInfo("mod.jar"), hash('a')}};
         const QStringList all = {"old.jar.disabled", "mod.jar"};
         QJsonObject installed{{hash('a'), version('a', "1.1", "2026-02-01")}, {hash('c'), version('c', "1.0", "2026-01-01")}};
@@ -65,7 +65,7 @@ private slots:
 
     void noDowngrades()
     {
-        const Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
+        const Catalog catalog{"1.21.1", "fabric"};
         const QList<Modrinth::HashLookupData> files = {{QFileInfo("mod.jar"), hash('a')}};
         auto current = version('a', "2.0", "2026-02-01");
         const QJsonObject latest{{hash('a'), version('b', "1.0", "2026-01-01")}};
@@ -127,7 +127,7 @@ private slots:
 
     void modrinthQuery()
     {
-        Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
+        Catalog catalog{"1.21.1", "fabric"};
         const QString term = "One + two & 100% #3";
         QUrlQuery query(catalog.searchUrl(term, 25));
         QCOMPARE(query.queryItemValue("query", QUrl::FullyDecoded), term);
@@ -140,7 +140,7 @@ private slots:
 
     void projectArtwork()
     {
-        Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
+        Catalog catalog{"1.21.1", "fabric"};
         QJsonObject project{{"project_id", "Test"}, {"project_type", "mod"}, {"author", "Example"},
                             {"downloads", 1500}, {"icon_url", "https://cdn.modrinth.com/data/Test/icon.webp"},
                             {"featured_gallery", "https://cdn.modrinth.com/data/Test/images/featured.png"},
@@ -148,7 +148,7 @@ private slots:
                                                    "https://cdn.modrinth.com/data/Test/images/featured.png", "file:///image.png"}}};
         QJsonObject other{{"project_id", "Other"}, {"project_type", "mod"}, {"icon_url", "https://example.org/icon.jpg"}};
         QJsonDocument data(QJsonObject{{"hits", QJsonArray{project, other}}});
-        auto projects = catalog.projects(data, {});
+        auto projects = catalog.projects(data);
         QCOMPARE(projects.size(), 2);
         QCOMPARE(projects.first().author, QString("Example"));
         QCOMPARE(projects.first().downloads, qint64(1500));
@@ -161,7 +161,7 @@ private slots:
 
     void modrinthReleases()
     {
-        Catalog catalog{Source::Modrinth, "1.21.1", "fabric"};
+        Catalog catalog{"1.21.1", "fabric"};
         QJsonObject primary{{"filename", "mod.jar"}, {"primary", true},
                             {"url", "https://cdn.modrinth.com/data/example/mod.jar"},
                             {"hashes", QJsonObject{{"sha512", QString(128, 'a')}}}};
@@ -185,33 +185,6 @@ private slots:
         primary["hashes"] = QJsonObject{};
         version["files"] = QJsonArray{primary};
         QVERIFY(skipped());
-    }
-
-    void ftb()
-    {
-        Catalog catalog{Source::FTB, "1.21.1", "neoforge"};
-        auto index = QJsonDocument::fromJson(R"({"files":[
-            {"name":"ftb-library-fabric","type":"DIRECTORY"},
-            {"name":"ftb-library-neoforge","type":"DIRECTORY"},
-            {"name":"ftb-teams-neoforge","type":"DIRECTORY"}]})");
-        auto projects = catalog.projects(index, "library");
-        QCOMPARE(projects.size(), 1);
-        QCOMPARE(projects.first().name, QString("FTB Library"));
-        QCOMPARE(projects.first().icon.host(), QString("media.forgecdn.net"));
-        auto versions = QJsonDocument::fromJson(R"({"files":[
-            {"name":"2100.1.1","type":"DIRECTORY"},
-            {"name":"2101.1.41","type":"DIRECTORY"},
-            {"name":"26.1.2.13","type":"DIRECTORY"}]})");
-        auto releases = [&] { return catalog.releases(versions, projects.first().id); };
-        QCOMPARE(releases().size(), 1);
-        QCOMPARE(releases().first().url.toString(), QString("https://maven.ftb.dev/releases/dev/ftb/mods/"
-            "ftb-library-neoforge/2101.1.41/ftb-library-neoforge-2101.1.41.jar"));
-        catalog.minecraft = "1.21";
-        QCOMPARE(releases().first().version, QString("2100.1.1"));
-        catalog.minecraft = "26.1.2";
-        QCOMPARE(releases().first().version, QString("26.1.2.13"));
-        catalog.minecraft = "snapshot";
-        QVERIFY(releases().isEmpty());
     }
 
     void invalidChecksums()

@@ -2,12 +2,10 @@
 
 #include "Application.h"
 #include "modplatform/modrinth/ModIdentification.h"
-#include "net/Download.h"
 
 #include <QDateTime>
 #include <QFutureWatcher>
 #include <QJsonArray>
-#include <QRegularExpression>
 #include <QSet>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -108,14 +106,14 @@ bool UpdateTask::abort()
     return true;
 }
 
-void UpdateTask::runJob(NetJob *job, bool required, std::function<void()> next)
+void UpdateTask::runJob(NetJob *job, std::function<void()> next)
 {
     m_job = job;
     connect(job, &NetJob::progress, this, &UpdateTask::setProgress);
-    connect(job, &Task::finished, this, [this, job, required, next] {
+    connect(job, &Task::finished, this, [this, job, next] {
         if (m_aborted)
             emitAborted();
-        else if (required && !job->wasSuccessful())
+        else if (!job->wasSuccessful())
             emitFailed(tr("Could not check Modrinth for updates. Try again later."));
         else
             next();
@@ -151,7 +149,7 @@ void UpdateTask::findInstalled()
     auto job = new NetJob("Installed mod versions", APPLICATION->network());
     for (int i = 0; i < m_files.size(); i += 200)
         job->addNetAction(HashLookupRequest::versions(m_files.mid(i, 200), {}, m_installed));
-    runJob(job, true, [this] { findLatest(); });
+    runJob(job, [this] { findLatest(); });
 }
 
 void UpdateTask::findLatest()
@@ -168,7 +166,7 @@ void UpdateTask::findLatest()
                                         {"version_types", QJsonArray::fromStringList(group.channels)}});
     }
     if (groups.isEmpty()) {
-        findFtb();
+        finish();
         return;
     }
     auto job = new NetJob("Latest mod versions", APPLICATION->network());
@@ -176,84 +174,16 @@ void UpdateTask::findLatest()
         for (int i = 0; i < it->size(); i += 200)
             job->addNetAction(HashLookupRequest::versions(it->mid(i, 200), filters.value(it.key()), m_latest));
     }
-    runJob(job, true, [this] { findFtb(); });
-}
-
-void UpdateTask::findFtb()
-{
-    static const QRegularExpression filename(R"(^(ftb-[a-z0-9-]+-(fabric|forge|neoforge))-(\d[\w.+-]*)\.jar(\.disabled)?$)");
-    const Catalog catalog{Source::FTB, m_catalog.minecraft, m_catalog.loader};
-    auto job = new NetJob("FTB mod versions", APPLICATION->network());
-    for (const auto &file : m_files) {
-        const auto match = filename.match(file.fileInfo.fileName());
-        if (!m_selected.contains(file.fileInfo.fileName()) || m_installed->contains(file.hash) || !match.hasMatch()
-            || match.captured(2) != m_catalog.loader)
-            continue;
-        auto mod = std::make_shared<FtbMod>();
-        mod->file = file;
-        mod->id = match.captured(1);
-        mod->version = match.captured(3);
-        m_ftb.append(mod);
-        auto index = Net::Download::makeByteArray(catalog.versionsUrl(mod->id), &mod->index);
-        auto checksum = Net::Download::makeByteArray(QUrl(ftbReleaseUrl(mod->id, mod->version).toString() + ".sha512"), &mod->checksum);
-        for (const auto &action : {index, checksum}) {
-            action->setStallTimeout(15000);
-            job->addNetAction(action);
-        }
-    }
-    if (m_ftb.isEmpty()) {
-        delete job;
-        finish();
-        return;
-    }
-    setStatus(tr("Checking FTB for updates…"));
-    runJob(job, false, [this] { findFtbChecksums(); });
-}
-
-void UpdateTask::findFtbChecksums()
-{
-    const Catalog catalog{Source::FTB, m_catalog.minecraft, m_catalog.loader};
-    auto job = new NetJob("FTB checksums", APPLICATION->network());
-    QList<std::shared_ptr<FtbMod>> confirmed;
-    for (const auto &mod : m_ftb) {
-        const auto index = QJsonDocument::fromJson(mod->index);
-        if (index.isNull() || QString::fromLatin1(parseSha512(mod->checksum).toHex()) != mod->file.hash)
-            continue;
-        confirmed.append(mod);
-        const auto releases = catalog.releases(index, mod->id);
-        if (releases.isEmpty() || releases.first().version == mod->version)
-            continue;
-        mod->release = releases.first();
-        mod->checksum.clear();
-        auto action = Net::Download::makeByteArray(QUrl(mod->release.url.toString() + ".sha512"), &mod->checksum);
-        action->setStallTimeout(15000);
-        job->addNetAction(action);
-    }
-    m_ftb = confirmed;
-    runJob(job, false, [this] { finish(); });
+    runJob(job, [this] { finish(); });
 }
 
 void UpdateTask::finish()
 {
     updates = modrinthUpdates(m_files, m_selected, *m_installed, *m_latest, m_catalog);
-    QSet<QString> hashes;
     QSet<QString> checked;
     for (const auto &file : m_files) {
-        hashes.insert(file.hash);
         if (m_installed->contains(file.hash) && isPrimary(m_installed->value(file.hash).toObject(), file.hash))
             checked.insert(file.fileInfo.fileName());
-    }
-    for (const auto &mod : m_ftb) {
-        if (!mod->release.version.isEmpty()) {
-            mod->release.sha512 = parseSha512(mod->checksum);
-            if (mod->release.sha512.isEmpty())
-                continue;
-            const auto hash = QString::fromLatin1(mod->release.sha512.toHex());
-            if (!hashes.contains(hash))
-                updates.append(Update{mod->file.fileInfo, mod->file.hash, mod->version, {}, mod->release, 0});
-            hashes.insert(hash);
-        }
-        checked.insert(mod->file.fileInfo.fileName());
     }
     for (const auto &name : m_selected) {
         if (!checked.contains(name))

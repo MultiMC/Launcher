@@ -6,7 +6,6 @@
 #include "minecraft/mod/ModFolderModel.h"
 #include "net/ChecksumValidator.h"
 #include "net/NetJob.h"
-#include "ui/pages/modplatform/import_ftb/Model.h"
 #include "ui/widgets/DetailRowDelegate.h"
 
 #include <QBuffer>
@@ -60,21 +59,17 @@ private:
 
 DownloadModsDialog::DownloadModsDialog(BaseInstance *instance, ModFolderModel &mods,
                                        const QString &minecraft, const QString &loader, QWidget *parent)
-    : QDialog(parent), m_instance(instance), m_mods(mods), m_catalog{Source::Modrinth, minecraft, loader}
+    : QDialog(parent), m_instance(instance), m_mods(mods), m_catalog{minecraft, loader}
 {
     setWindowTitle(tr("Download Mods"));
     resize(900, 640);
     auto layout = new QVBoxLayout(this);
     auto searchBar = new QHBoxLayout;
-    m_source = new QComboBox;
-    m_source->addItem(APPLICATION->getThemedIcon("modrinth"), "Modrinth");
-    m_source->addItem(APPLICATION->getThemedIcon("ftb_logo"), "Feed The Beast");
     m_search = new QLineEdit;
-    m_search->setPlaceholderText(tr("Search mods"));
+    m_search->setPlaceholderText(tr("Search Modrinth mods"));
     m_search->setClearButtonEnabled(true);
     auto find = new QPushButton(tr("Search"));
     find->setDefault(true);
-    searchBar->addWidget(m_source);
     searchBar->addWidget(m_search, 1);
     searchBar->addWidget(find);
     auto loaderName = loader == "neoforge" ? QString("NeoForge") : loader.left(1).toUpper() + loader.mid(1);
@@ -177,7 +172,6 @@ DownloadModsDialog::DownloadModsDialog(BaseInstance *instance, ModFolderModel &m
     layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(find, &QPushButton::clicked, this, [this] { search(0); });
-    connect(m_source, &QComboBox::currentTextChanged, this, [this] { search(0); });
     connect(m_previous, &QPushButton::clicked, this, [this] { search(m_offset - 25); });
     connect(m_next, &QPushButton::clicked, this, [this] { search(m_offset + 25); });
     connect(m_results, &QListWidget::currentRowChanged, this, &DownloadModsDialog::selectProject);
@@ -312,10 +306,8 @@ void DownloadModsDialog::updateProjectIcon()
 
 void DownloadModsDialog::addProject(const Project &project)
 {
-    auto item = new QListWidgetItem(m_source->itemIcon(m_source->currentIndex()), project.name, m_results);
-    QString subtitle = project.author;
-    if (project.downloads >= 0)
-        subtitle += tr(" · %1 downloads").arg(QLocale().toString(project.downloads));
+    auto item = new QListWidgetItem(APPLICATION->getThemedIcon("modrinth"), project.name, m_results);
+    const auto subtitle = project.author + tr(" · %1 downloads").arg(QLocale().toString(project.downloads));
     item->setData(Qt::UserRole, subtitle);
     auto reply = loadImage(project.icon, [this, item](const QPixmap &image) {
         item->setIcon(QIcon(image));
@@ -344,7 +336,6 @@ void DownloadModsDialog::showPreview(int index)
 
 void DownloadModsDialog::search(int offset)
 {
-    m_catalog.source = m_source->currentIndex() == 0 ? Source::Modrinth : Source::FTB;
     auto query = m_search->text().trimmed();
     m_offset = query == m_query ? offset : 0;
     m_query = query;
@@ -356,7 +347,7 @@ void DownloadModsDialog::search(int offset)
     m_previous->setEnabled(m_offset > 0);
     m_status->setText(tr("Searching…"));
     request(m_catalog.searchUrl(m_query, m_offset), [this](const QJsonDocument &document) {
-        m_projects = m_catalog.projects(document, m_query);
+        m_projects = m_catalog.projects(document);
         for (const auto &project : m_projects)
             addProject(project);
         const int total = document.object().value("total_hits").toInt(m_projects.size());
@@ -424,9 +415,7 @@ void DownloadModsDialog::selectRelease(int index)
         m_status->setText(tr("This file is already installed, possibly disabled."));
         return;
     }
-    if (m_catalog.source == Source::FTB)
-        m_status->setText(tr("FTB compatibility is estimated from the release number. Check dependencies before playing."));
-    else if (release.requiredDependencies)
+    if (release.requiredDependencies)
         m_status->setText(tr("Install required dependencies separately (%n).", nullptr, release.requiredDependencies));
     else
         m_status->clear();
@@ -438,7 +427,7 @@ void DownloadModsDialog::install()
     const int index = m_versions->currentIndex();
     if (index < 0 || m_instance->isRunning())
         return;
-    auto release = m_releases.at(index);
+    const auto release = m_releases.at(index);
     QTemporaryDir staging;
     if (!staging.isValid()) {
         m_status->setText(tr("Could not create a temporary folder."));
@@ -457,17 +446,6 @@ void DownloadModsDialog::install()
         }
         return true;
     };
-    if (m_catalog.source == Source::FTB) {
-        QByteArray checksum;
-        auto url = QUrl(release.url.toString() + ".sha512");
-        if (!download(Net::Download::makeByteArray(url, &checksum), tr("Fetching checksum")))
-            return;
-        release.sha512 = parseSha512(checksum);
-    }
-    if (release.sha512.isEmpty()) {
-        m_status->setText(tr("Missing or invalid checksum."));
-        return;
-    }
     auto path = QDir(staging.path()).filePath(release.filename);
     auto action = Net::Download::makeFile(release.url, path);
     action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Sha512, release.sha512));
@@ -512,14 +490,6 @@ void DownloadModsDialog::populatePacks(QMenu *menu)
         if (QDir(folder).exists())
             menu->addAction(title, this, [this, folder] { importMods(folder); });
     };
-
-    ImportFTB::Model ftb(this);
-    ftb.reload();
-    for (int i = 0; i < ftb.rowCount(QModelIndex()); ++i) {
-        auto pack = ftb.index(i).data(Qt::UserRole).value<ImportFTB::Modpack>();
-        if (pack.mcVersion == m_catalog.minecraft)
-            addPack("FTB · " + pack.name, pack.instanceDir);
-    }
 
     auto scan = [&addPack](const QString &provider, const QDir &root) {
         for (const auto &pack : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks))

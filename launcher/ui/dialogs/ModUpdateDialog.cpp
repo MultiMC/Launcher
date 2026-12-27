@@ -59,7 +59,7 @@ static QList<Update> chooseUpdates(QWidget *parent, const QList<Update> &updates
     table->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     layout->addWidget(table, 1);
     if (!unchecked.isEmpty()) {
-        auto label = new QLabel(QObject::tr("Not found on Modrinth or FTB: %1").arg(unchecked.size()));
+        auto label = new QLabel(QObject::tr("Not found on Modrinth: %1").arg(unchecked.size()));
         label->setToolTip(unchecked.join('\n'));
         layout->addWidget(label);
     }
@@ -97,7 +97,7 @@ void updateMods(QWidget *parent, BaseInstance *instance, ModFolderModel &mods, c
         const int checked = selected.size() - task.unchecked.size();
         auto text = QObject::tr("No updates found. Mods checked: %1").arg(checked);
         if (!task.unchecked.isEmpty())
-            text += "\n" + QObject::tr("Not found on Modrinth or FTB: %1").arg(task.unchecked.size());
+            text += "\n" + QObject::tr("Not found on Modrinth: %1").arg(task.unchecked.size());
         showMessage(parent, QMessageBox::Information, text, task.unchecked);
         return;
     }

@@ -9,8 +9,6 @@
 
 namespace ModCatalog {
 
-enum class Source { Modrinth, FTB };
-
 struct Project {
     QString id;
     QString name;
@@ -34,19 +32,17 @@ struct Release {
 };
 
 struct Catalog {
-    Source source;
     QString minecraft;
     QString loader;
 
     QUrl searchUrl(const QString &query, int offset) const;
-    QList<Project> projects(const QJsonDocument &document, const QString &query) const;
+    QList<Project> projects(const QJsonDocument &document) const;
     QUrl versionsUrl(const QString &id) const;
     nonstd::optional<Release> release(const QJsonObject &version, const QString &id) const;
     QList<Release> releases(const QJsonDocument &document, const QString &id) const;
 };
 
 QJsonObject primaryFile(const QJsonObject &version);
-QUrl ftbReleaseUrl(const QString &id, const QString &version);
 QByteArray parseSha512(const QByteArray &text);
 QString installedFile(const QDir &mods, qint64 size, const QByteArray &sha512);
 bool available(const QDir &mods, const QString &name);

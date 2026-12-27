@@ -10,9 +10,6 @@
 
 namespace ModCatalog {
 
-static const QString ftbIndex = "https://maven.ftb.dev/api/maven/details/releases/dev/ftb/mods/";
-static const QString ftbFiles = "https://maven.ftb.dev/releases/dev/ftb/mods/";
-
 QByteArray parseSha512(const QByteArray &text)
 {
     auto hex = text.trimmed().toLower();
@@ -102,9 +99,6 @@ static QString jsonParameter(const QJsonArray &array)
 
 QUrl Catalog::searchUrl(const QString &query, int offset) const
 {
-    if (source == Source::FTB)
-        return QUrl(ftbIndex);
-
     QUrl url("https://api.modrinth.com/v2/search");
     QUrlQuery params;
     params.addQueryItem("query", QString::fromLatin1(QUrl::toPercentEncoding(query)));
@@ -116,44 +110,6 @@ QUrl Catalog::searchUrl(const QString &query, int offset) const
     return url;
 }
 
-static QStringList directories(const QJsonDocument &document)
-{
-    static const QRegularExpression safeName("^[a-zA-Z0-9][a-zA-Z0-9._+-]*$");
-    QStringList names;
-    for (const auto &entry : document.object().value("files").toArray()) {
-        auto file = entry.toObject();
-        auto name = file.value("name").toString();
-        if (file.value("type") == "DIRECTORY" && safeName.match(name).hasMatch())
-            names.append(name);
-    }
-    return names;
-}
-
-static QUrl ftbIcon(const QString &artifact)
-{
-    // FTB's Maven index omits the artwork listed at https://www.feed-the-beast.com/mods.
-    static const QMap<QString, QString> avatars = {
-        {"ftb-chunks", "972/573/638474885347244172"},
-        {"ftb-essentials", "972/569/638474884133404936"},
-        {"ftb-filter-system", "912/316/638367662386549023"},
-        {"ftb-library", "972/575/638474885844428954"},
-        {"ftb-materials", "1102/143/638650125068578155"},
-        {"ftb-pack-companion", "627/923/638023822393107947"},
-        {"ftb-power-pots", "972/588/638474888725197003"},
-        {"ftb-quests", "972/571/638474884805475097"},
-        {"ftb-ranks", "972/582/638474887461851886"},
-        {"ftb-sluice", "972/595/638474890583412504"},
-        {"ftb-team-bases", "1177/194/638749674372422673"},
-        {"ftb-team-islands", "972/591/638474889677456709"},
-        {"ftb-teams", "972/581/638474887222710106"},
-        {"ftb-toast", "972/587/638474888534607147"},
-        {"ftb-ultimine", "972/578/638474886453116037"},
-        {"ftb-xmod-compat", "850/409/638251965015898859"}
-    };
-    auto avatar = avatars.value(artifact);
-    return avatar.isEmpty() ? QUrl() : QUrl("https://media.forgecdn.net/avatars/" + avatar + ".png");
-}
-
 static QUrl modrinthImage(const QJsonValue &value)
 {
     QUrl url(value.toString(), QUrl::StrictMode);
@@ -162,28 +118,9 @@ static QUrl modrinthImage(const QJsonValue &value)
     return {};
 }
 
-QList<Project> Catalog::projects(const QJsonDocument &document, const QString &query) const
+QList<Project> Catalog::projects(const QJsonDocument &document) const
 {
     QList<Project> results;
-    if (source == Source::FTB) {
-        const auto suffix = "-" + loader;
-        for (const auto &id : directories(document)) {
-            if (!id.startsWith("ftb-") || !id.endsWith(suffix))
-                continue;
-            const auto artifact = id.left(id.size() - suffix.size());
-            auto words = artifact.split('-');
-            words[0] = "FTB";
-            for (auto &word : words) {
-                if (!word.isEmpty())
-                    word[0] = word[0].toUpper();
-            }
-            auto title = words.join(' ');
-            if (title.contains(query, Qt::CaseInsensitive) || id.contains(query, Qt::CaseInsensitive))
-                results.append(Project{id, title, {}, "Feed The Beast", -1, ftbIcon(artifact), {}});
-        }
-        return results;
-    }
-
     static const QRegularExpression projectId("^[a-zA-Z0-9]+$");
     for (const auto &entry : document.object().value("hits").toArray()) {
         auto hit = entry.toObject();
@@ -207,9 +144,6 @@ QList<Project> Catalog::projects(const QJsonDocument &document, const QString &q
 
 QUrl Catalog::versionsUrl(const QString &id) const
 {
-    if (source == Source::FTB)
-        return QUrl(ftbIndex + id);
-
     QUrl url("https://api.modrinth.com/v2/project/" + id + "/version");
     QUrlQuery params;
     params.addQueryItem("loaders", jsonParameter({loader}));
@@ -217,22 +151,6 @@ QUrl Catalog::versionsUrl(const QString &id) const
     params.addQueryItem("include_changelog", "false");
     url.setQuery(params);
     return url;
-}
-
-QUrl ftbReleaseUrl(const QString &id, const QString &version)
-{
-    return QUrl(ftbFiles + id + "/" + version + "/" + id + "-" + version + ".jar");
-}
-
-static QString ftbVersionPrefix(const QString &minecraft)
-{
-    static const QRegularExpression legacy(R"(^1\.(\d{2})(?:\.(\d{1,2}))?$)");
-    auto match = legacy.match(minecraft);
-    if (match.hasMatch())
-        return match.captured(1) + match.captured(2).rightJustified(2, '0') + ".";
-    static const QRegularExpression current(R"(^(\d{2}\.\d+)(?:\.\d+)?$)");
-    match = current.match(minecraft);
-    return match.hasMatch() ? match.captured(1) + "." : QString();
 }
 
 QString Release::label() const
@@ -273,19 +191,6 @@ nonstd::optional<Release> Catalog::release(const QJsonObject &version, const QSt
 QList<Release> Catalog::releases(const QJsonDocument &document, const QString &id) const
 {
     QList<Release> results;
-    if (source == Source::FTB) {
-        const auto prefix = ftbVersionPrefix(minecraft);
-        if (prefix.isEmpty())
-            return results;
-        for (const auto &version : directories(document)) {
-            if (!version.startsWith(prefix))
-                continue;
-            const auto url = ftbReleaseUrl(id, version);
-            results.prepend(Release{version, url.fileName(), url, {}, {}, 0, {}});
-        }
-        return results;
-    }
-
     for (const auto &entry : document.array()) {
         if (const auto match = release(entry.toObject(), id))
             results.append(*match);

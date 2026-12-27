@@ -52,7 +52,6 @@ private:
     int m_offset = 0;
     QString m_query;
 
-    QComboBox *m_source;
     QLineEdit *m_search;
     QListWidget *m_results;
     QPushButton *m_next;
