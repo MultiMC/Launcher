@@ -51,10 +51,12 @@ void rememberIdentities(const Identities &added)
     writeIdentities(identities);
 }
 
-QList<HashLookupData> hashMods(const QDir &mods)
+QList<HashLookupData> hashMods(const QDir &mods, const std::shared_ptr<std::atomic_bool> &stopped)
 {
     QList<HashLookupData> results;
     for (const auto &entry : mods.entryInfoList({"*.jar", "*.jar.disabled"}, QDir::Files | QDir::NoSymLinks)) {
+        if (*stopped)
+            break;
         try {
             results.append(HashLookupData{entry, sha512(entry.filePath())});
         } catch (const Exception &) {
@@ -70,7 +72,7 @@ IdentifyTask::IdentifyTask(const QDir &mods) : m_mods(mods)
 
 bool IdentifyTask::abort()
 {
-    m_aborted = true;
+    *m_aborted = true;
     if (m_job)
         m_job->abort();
     return true;
@@ -83,12 +85,12 @@ void IdentifyTask::executeTask()
     connect(watcher, &QFutureWatcher<QList<HashLookupData>>::finished, this, [this, watcher] {
         files = watcher->result();
         watcher->deleteLater();
-        if (m_aborted)
+        if (*m_aborted)
             emitAborted();
         else
             lookup();
     });
-    watcher->setFuture(QtConcurrent::run(hashMods, m_mods));
+    watcher->setFuture(QtConcurrent::run(hashMods, m_mods, m_aborted));
 }
 
 void IdentifyTask::lookup()
@@ -110,7 +112,7 @@ void IdentifyTask::lookup()
     for (int i = 0; i < unique.size(); i += 200)
         m_job->addNetAction(HashLookupRequest::make(unique.mid(i, 200), m_results));
     connect(m_job.get(), &Task::finished, this, [this] {
-        if (m_aborted) {
+        if (*m_aborted) {
             emitAborted();
             return;
         }
@@ -155,7 +157,7 @@ void IdentifyTask::fetchTitles()
 
 void IdentifyTask::finish()
 {
-    if (m_aborted) {
+    if (*m_aborted) {
         emitAborted();
         return;
     }

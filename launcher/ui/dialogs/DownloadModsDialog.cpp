@@ -2,11 +2,14 @@
 
 #include "Application.h"
 #include "BuildConfig.h"
+#include "ModFileOperation.h"
 #include "ProgressDialog.h"
 #include "minecraft/mod/ModFolderModel.h"
 #include "net/ChecksumValidator.h"
 #include "net/NetJob.h"
 #include "ui/widgets/DetailRowDelegate.h"
+#include "ui/widgets/ElidedLabel.h"
+#include "ui/GuiUtil.h"
 
 #include <QBuffer>
 #include <QComboBox>
@@ -62,7 +65,7 @@ DownloadModsDialog::DownloadModsDialog(BaseInstance *instance, ModFolderModel &m
     : QDialog(parent), m_instance(instance), m_mods(mods), m_catalog{minecraft, loader}
 {
     setWindowTitle(tr("Download Mods"));
-    resize(900, 640);
+    GuiUtil::resizeToScreen(this, QSize(900, 640));
     auto layout = new QVBoxLayout(this);
     auto searchBar = new QHBoxLayout;
     m_search = new QLineEdit;
@@ -110,25 +113,26 @@ DownloadModsDialog::DownloadModsDialog(BaseInstance *instance, ModFolderModel &m
     m_icon->setAlignment(Qt::AlignCenter);
     heading->addWidget(m_icon);
     auto names = new QVBoxLayout;
-    m_title = new QLabel;
+    m_title = new ElidedLabel;
     auto font = m_title->font();
     font.setBold(true);
     font.setPointSizeF(font.pointSizeF() * 1.25);
     m_title->setFont(font);
-    m_author = new QLabel;
+    m_author = new ElidedLabel;
     names->addWidget(m_title);
     names->addWidget(m_author);
     names->setSpacing(2);
     heading->addLayout(names, 1);
     details->addLayout(heading);
     m_description = new QLabel;
-    m_file = new QLabel;
-    m_status = new QLabel;
+    m_file = new ElidedLabel;
+    m_status = new ElidedLabel;
     for (auto label : {m_title, m_author, m_description, m_file, m_status}) {
         label->setTextFormat(Qt::PlainText);
-        label->setWordWrap(true);
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     }
+    m_description->setWordWrap(true);
+    m_description->setTextInteractionFlags(Qt::TextSelectableByMouse);
     details->addWidget(m_description);
     m_preview = new GalleryPreview;
     details->addWidget(m_preview, 1);
@@ -411,8 +415,10 @@ void DownloadModsDialog::selectRelease(int index)
         auto url = "https://modrinth.com/mod/" + project + "/version/" + QUrl::toPercentEncoding(release.versionId);
         m_versionLink->setText(QString("<a href='%1'>%2</a>").arg(url, tr("Version details and dependencies").toHtmlEscaped()));
     }
-    if (!available(m_mods.dir(), release.filename)) {
-        m_status->setText(tr("This file is already installed, possibly disabled."));
+    const auto dir = m_mods.dir();
+    const QFileInfo target(dir.filePath(release.filename));
+    if (!available(dir, release.filename) && (!target.isFile() || target.isSymLink() || dir.exists(release.filename + ".disabled"))) {
+        m_status->setText(tr("The destination is occupied or disabled."));
         return;
     }
     if (release.requiredDependencies)
@@ -425,10 +431,11 @@ void DownloadModsDialog::selectRelease(int index)
 void DownloadModsDialog::install()
 {
     const int index = m_versions->currentIndex();
-    if (index < 0 || m_instance->isRunning())
+    if (index < 0 || m_instance->isRunning() || m_instance->currentStatus() == BaseInstance::Status::Gone)
         return;
     const auto release = m_releases.at(index);
-    QTemporaryDir staging;
+    const auto dir = m_mods.dir();
+    QTemporaryDir staging(QDir::cleanPath(dir.absoluteFilePath("../.mod-install-XXXXXX")));
     if (!staging.isValid()) {
         m_status->setText(tr("Could not create a temporary folder."));
         return;
@@ -451,18 +458,21 @@ void DownloadModsDialog::install()
     action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Sha512, release.sha512));
     if (!download(action, tr("Downloading %1").arg(release.filename)))
         return;
-    auto existing = installedFile(m_mods.dir(), QFileInfo(path).size(), release.sha512);
-    if (!existing.isEmpty()) {
-        m_status->setText(tr("Already installed as %1.").arg(existing));
+    const auto plan = runFileOperation<InstallPlan>(this, m_instance, tr("Checking installed mods…"),
+        [dir, path, release](const std::atomic_bool &) { return planInstall(dir, path, release); });
+    if (!plan || m_instance->isRunning() || m_instance->currentStatus() == BaseInstance::Status::Gone)
+        return;
+    if (!plan->error.isEmpty()) {
+        m_status->setText(plan->error);
         m_install->setEnabled(false);
         return;
     }
-    const auto id = modId(QFileInfo(path));
-    const QStringList copies = id.isEmpty() ? QStringList() : enabledMods(m_mods.dir()).values(id);
+    const auto copies = plan->originals;
     if (!copies.isEmpty()) {
         QMessageBox question(QMessageBox::Question, tr("Replace installed mod?"),
-            tr("Another version of this mod is installed:\n%1\n\nReplace it with %2?").arg(copies.join('\n'), release.filename),
+            tr("Another version of this mod is installed:\n%1\n\nReplace it with %2?").arg(QStringList(copies.keys()).join('\n'), release.filename),
             QMessageBox::Cancel, this);
+        question.setTextFormat(Qt::PlainText);
         auto replace = question.addButton(tr("Replace"), QMessageBox::AcceptRole);
         question.exec();
         if (question.clickedButton() != replace) {
@@ -470,11 +480,14 @@ void DownloadModsDialog::install()
             return;
         }
     }
-    if (m_instance->isRunning())
+    const auto error = runFileOperation<QString>(this, m_instance, tr("Installing mod…"),
+        [dir, copies, path, release](const std::atomic_bool &stopped) {
+            return replaceMods(dir, copies, path, release, stopped);
+        });
+    if (!error)
         return;
-    const auto error = replaceMods(m_mods.dir(), copies, path, release.filename);
-    if (!error.isEmpty()) {
-        m_status->setText(tr("Could not install %1. %2").arg(release.filename, error));
+    if (!error->isEmpty()) {
+        m_status->setText(tr("Could not install %1. %2").arg(release.filename, *error));
         return;
     }
     m_mods.update();
@@ -511,7 +524,7 @@ void DownloadModsDialog::populatePacks(QMenu *menu)
         menu->addSeparator();
     menu->addAction(tr("Browse for a pack folder…"), this, [this] {
         auto path = QFileDialog::getExistingDirectory(this, tr("Select an installed pack or its mods folder"));
-        if (!path.isEmpty())
+        if (!path.isEmpty() && !m_instance->isRunning() && m_instance->currentStatus() != BaseInstance::Status::Gone)
             importMods(QDir(path).exists("mods") ? QDir(path).filePath("mods") : path);
     });
 }
@@ -520,21 +533,35 @@ void DownloadModsDialog::importMods(const QString &folder)
 {
     auto files = QFileDialog::getOpenFileNames(this, tr("Select mods compatible with Minecraft %1 and %2")
         .arg(m_catalog.minecraft, m_catalog.loader), folder, tr("Mods (*.jar)"));
-    if (files.isEmpty() || m_instance->isRunning())
+    if (files.isEmpty())
         return;
-    int copied = 0;
-    auto installed = enabledMods(m_mods.dir());
-    for (const auto &file : files) {
-        const auto name = QFileInfo(file).fileName();
-        const auto id = modId(QFileInfo(file));
-        if (!available(m_mods.dir(), name) || (!id.isEmpty() && installed.contains(id))
-            || !QFile::copy(file, m_mods.dir().filePath(name)))
-            continue;
-        ++copied;
-        if (!id.isEmpty())
-            installed.insert(id, name);
-    }
+    const auto dir = m_mods.dir();
+    const auto copied = runFileOperation<int>(this, m_instance, tr("Copying mods…"), [dir, files](const std::atomic_bool &stopped) {
+        QTemporaryDir staging(QDir::cleanPath(dir.absoluteFilePath("../.mod-copy-XXXXXX")));
+        if (!staging.isValid())
+            return 0;
+        int count = 0;
+        auto installed = enabledMods(dir);
+        for (const auto &file : files) {
+            if (stopped)
+                break;
+            const auto name = QFileInfo(file).fileName();
+            const auto staged = QDir(staging.path()).filePath(name);
+            if (!available(dir, name) || !QFile::copy(file, staged))
+                continue;
+            const auto id = modId(QFileInfo(staged));
+            if (stopped || (!id.isEmpty() && installed.contains(id)) || !available(dir, name)
+                || !QFile::rename(staged, dir.filePath(name)))
+                continue;
+            ++count;
+            if (!id.isEmpty())
+                installed.insert(id, name);
+        }
+        return count;
+    });
+    if (!copied)
+        return;
     m_mods.update();
     selectRelease(m_versions->currentIndex());
-    m_status->setText(tr("Copied %1 of %2 mods. Mods you already have are kept.").arg(copied).arg(files.size()));
+    m_status->setText(tr("Copied %1 of %2 mods. Mods you already have are kept.").arg(*copied).arg(files.size()));
 }

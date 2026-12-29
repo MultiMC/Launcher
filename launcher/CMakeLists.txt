@@ -937,6 +937,7 @@ SET(LAUNCHER_SOURCES
     ui/dialogs/CreateShortcutDialog.h
     ui/dialogs/ModUpdateDialog.cpp
     ui/dialogs/ModUpdateDialog.h
+    ui/dialogs/ModFileOperation.h
     ui/dialogs/ModrinthTools.cpp
     ui/dialogs/ModrinthTools.h
     ui/dialogs/DownloadModsDialog.cpp

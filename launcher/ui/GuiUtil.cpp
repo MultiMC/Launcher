@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QMap>
 #include <QScreen>
+#include <QWindow>
 #include <QStandardPaths>
 
 #include "ui/dialogs/ProgressDialog.h"
@@ -16,6 +17,15 @@
 #include <settings/SettingsObject.h>
 #include <DesktopServices.h>
 #include <BuildConfig.h>
+
+void GuiUtil::resizeToScreen(QWidget *dialog, const QSize &preferred)
+{
+    auto parent = dialog->parentWidget();
+    auto handle = parent ? parent->window()->windowHandle() : nullptr;
+    auto screen = handle ? handle->screen() : QGuiApplication::primaryScreen();
+    // Leave room for the window frame and title bar.
+    dialog->resize(screen ? preferred.boundedTo(screen->availableGeometry().size() * 0.9) : preferred);
+}
 
 QString GuiUtil::uploadPaste(const QString &text, QWidget *parentWidget)
 {

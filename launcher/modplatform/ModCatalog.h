@@ -6,6 +6,7 @@
 #include <QMultiMap>
 #include <QUrl>
 #include <nonstd/optional>
+#include <atomic>
 
 namespace ModCatalog {
 
@@ -48,5 +49,12 @@ QString installedFile(const QDir &mods, qint64 size, const QByteArray &sha512);
 bool available(const QDir &mods, const QString &name);
 QString modId(const QFileInfo &jar);
 QMultiMap<QString, QString> enabledMods(const QDir &mods);
-QString replaceMods(const QDir &mods, const QStringList &old, const QString &staged, const QString &name);
+using Originals = QMap<QString, QString>; // file name -> expected SHA-512 (hex)
+struct InstallPlan {
+    Originals originals;
+    QString error;
+};
+InstallPlan planInstall(const QDir &mods, const QString &staged, const Release &release);
+QString replaceMods(const QDir &mods, const Originals &old, const QString &staged, const Release &release,
+                    const std::atomic_bool &cancelled);
 }

@@ -24,6 +24,7 @@
 #include "QObjectPtr.h"
 
 #include <nonstd/optional>
+#include <atomic>
 
 class QuaZip;
 namespace Modrinth { struct PackManifest; }
@@ -38,8 +39,8 @@ class InstanceImportTask : public InstanceTask
 public:
     explicit InstanceImportTask(const QUrl &sourceUrl, const QString &projectId = {}, const QString &versionId = {});
 
-    // the downloads can stop: the modpack's and the mods some formats download afterwards; the
-    // extraction can't (GH-5177)
+    // Downloads can stop immediately. Extraction has to finish before
+    // a cancelled Modrinth import can release its staging directory.
     bool canAbort() const override { return true; }
     bool abort() override;
 
@@ -72,6 +73,7 @@ private: /* data */
     bool m_downloadRequired = false;
     // a download failed because the user stopped it
     bool m_stopped = false;
+    std::shared_ptr<std::atomic_bool> m_stopModrinthWork;
     std::unique_ptr<QuaZip> m_packZip;
     QFuture<nonstd::optional<QStringList>> m_extractFuture;
     QFutureWatcher<nonstd::optional<QStringList>> m_extractFutureWatcher;

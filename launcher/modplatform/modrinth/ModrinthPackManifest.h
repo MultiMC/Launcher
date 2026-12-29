@@ -20,6 +20,7 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QUrl>
+#include <atomic>
 
 namespace Modrinth {
 
@@ -54,17 +55,19 @@ struct PackManifest
     QString projectId;
     QString versionId;
     QMap<QString, QString> components;
-    QMap<QString, File> files;
+    QMap<QString, File> files; // keyed by diskPath(), including .disabled
 
-    static PackManifest readArchive(const QString &path, const QDir &extracted);
+    static PackManifest readArchive(const QString &path, const QDir &extracted, bool caseInsensitive);
     static PackManifest load(const QDir &instance);
     static QString snapshotPath(const QDir &instance);
     void save(const QDir &instance) const;
     void mergeCaseVariants();
     void installOverrides(const QDir &extracted, const QDir &game) const;
+    void verifyInstallation(const QDir &game, const std::atomic_bool *stopped = nullptr);
 };
 
 const QMap<QString, QString> &componentIds();
 QString sha512(const QString &path);
 QString checkedPath(QString path);
+bool caseInsensitivePaths(const QDir &directory);
 }

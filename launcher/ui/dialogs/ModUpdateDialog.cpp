@@ -2,12 +2,12 @@
 
 #include "Application.h"
 #include "BaseInstance.h"
-#include "Exception.h"
+#include "ModFileOperation.h"
+#include "ui/GuiUtil.h"
 #include "ProgressDialog.h"
 #include "minecraft/mod/ModFolderModel.h"
 #include "modplatform/ModUpdateTask.h"
 #include "modplatform/modrinth/ModIdentification.h"
-#include "modplatform/modrinth/ModrinthPackManifest.h"
 #include "net/ChecksumValidator.h"
 #include "net/Download.h"
 
@@ -31,13 +31,15 @@ static void showMessage(QWidget *parent, QMessageBox::Icon icon, const QString &
 }
 
 static QList<Update> chooseUpdates(QWidget *parent, const QList<Update> &updates, const QMap<QString, QString> &names,
-                                   const QStringList &unchecked)
+                                   const QStringList &unchecked, const QStringList &blocked)
 {
     QDialog dialog(parent);
     dialog.setWindowTitle(QObject::tr("Check for Updates"));
-    dialog.resize(900, 460);
+    GuiUtil::resizeToScreen(&dialog, QSize(900, 460));
     auto layout = new QVBoxLayout(&dialog);
-    layout->addWidget(new QLabel(QObject::tr("Updates available: %1. The old files will be replaced.").arg(updates.size())));
+    auto summary = new QLabel(QObject::tr("Updates available: %1. The old files will be replaced.").arg(updates.size()));
+    summary->setWordWrap(true);
+    layout->addWidget(summary);
     auto table = new QTreeWidget;
     table->setRootIsDecorated(false);
     table->setAlternatingRowColors(true);
@@ -49,15 +51,25 @@ static QList<Update> chooseUpdates(QWidget *parent, const QList<Update> &updates
         if (file.endsWith(".disabled"))
             notes.append(QObject::tr("Disabled"));
         if (update.newDependencies)
-            notes.append(QObject::tr("New dependencies to install: %1").arg(update.newDependencies));
+            notes.append(QObject::tr("Dependencies to check: %1").arg(update.newDependencies));
         auto row = new QTreeWidgetItem(table, {names.value(file, file), update.installed, update.release.label(), notes.join(", ")});
         row->setCheckState(0, Qt::Checked);
         row->setToolTip(0, file);
-        row->setToolTip(2, update.release.filename);
+        row->setToolTip(1, row->text(1));
+        row->setToolTip(2, row->text(2) + "\n" + update.release.filename);
+        row->setToolTip(3, row->text(3));
     }
-    table->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->header()->setStretchLastSection(false);
+    table->header()->setMinimumSectionSize(115);
+    table->header()->setSectionResizeMode(QHeaderView::Stretch);
+    table->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
+    table->setTextElideMode(Qt::ElideMiddle);
     layout->addWidget(table, 1);
+    if (!blocked.isEmpty()) {
+        auto label = new QLabel(QObject::tr("Updates already present but disabled: %1").arg(blocked.size()));
+        label->setToolTip(blocked.join('\n'));
+        layout->addWidget(label);
+    }
     if (!unchecked.isEmpty()) {
         auto label = new QLabel(QObject::tr("Not found on Modrinth: %1").arg(unchecked.size()));
         label->setToolTip(unchecked.join('\n'));
@@ -88,25 +100,28 @@ void updateMods(QWidget *parent, BaseInstance *instance, ModFolderModel &mods, c
         progress.setWindowTitle(QObject::tr("Check for Updates"));
         progress.setSkipButton(true, QObject::tr("Cancel"));
         if (progress.execWithTask(&task) != QDialog::Accepted) {
-            if (!task.wasAborted())
+            if (!task.wasAborted() && instance->currentStatus() != BaseInstance::Status::Gone)
                 showMessage(parent, QMessageBox::Warning, task.failReason());
             return;
         }
     }
+    if (instance->currentStatus() == BaseInstance::Status::Gone || instance->isRunning())
+        return;
     if (task.updates.isEmpty()) {
         const int checked = selected.size() - task.unchecked.size();
-        auto text = QObject::tr("No updates found. Mods checked: %1").arg(checked);
+        auto text = task.blocked.isEmpty() ? QObject::tr("No updates found. Mods checked: %1").arg(checked)
+                                           : QObject::tr("Updates already present but disabled: %1. See details to switch versions.").arg(task.blocked.size());
         if (!task.unchecked.isEmpty())
             text += "\n" + QObject::tr("Not found on Modrinth: %1").arg(task.unchecked.size());
-        showMessage(parent, QMessageBox::Information, text, task.unchecked);
+        showMessage(parent, QMessageBox::Information, text, task.blocked + task.unchecked);
         return;
     }
 
     QMap<QString, QString> names;
     for (const auto &mod : mods.allMods())
         names.insert(mod.filename().fileName(), mod.name());
-    const auto updates = chooseUpdates(parent, task.updates, names, task.unchecked);
-    if (updates.isEmpty())
+    const auto updates = chooseUpdates(parent, task.updates, names, task.unchecked, task.blocked);
+    if (updates.isEmpty() || instance->isRunning() || instance->currentStatus() == BaseInstance::Status::Gone)
         return;
 
     QTemporaryDir staging(QDir::cleanPath(mods.dir().absoluteFilePath("../.mod-update-XXXXXX")));
@@ -114,7 +129,8 @@ void updateMods(QWidget *parent, BaseInstance *instance, ModFolderModel &mods, c
         showMessage(parent, QMessageBox::Warning, QObject::tr("Could not create a temporary folder. No changes made."));
         return;
     }
-    auto stagedPath = [&](int i) { return QDir(staging.path()).filePath(QString::number(i) + ".jar"); };
+    const QDir staged(staging.path());
+    auto stagedPath = [staged](int i) { return staged.filePath(QString::number(i) + ".jar"); };
     NetJob job(QObject::tr("Mod updates"), APPLICATION->network());
     for (int i = 0; i < updates.size(); ++i) {
         auto action = Net::Download::makeFile(updates[i].release.url, stagedPath(i));
@@ -127,7 +143,8 @@ void updateMods(QWidget *parent, BaseInstance *instance, ModFolderModel &mods, c
         progress.setWindowTitle(QObject::tr("Downloading updates"));
         progress.setSkipButton(true, QObject::tr("Cancel"));
         if (progress.execWithTask(&job) != QDialog::Accepted) {
-            showMessage(parent, QMessageBox::Warning, QObject::tr("Download unsuccessful. No changes made."));
+            if (!instance->isRunning() && instance->currentStatus() != BaseInstance::Status::Gone)
+                showMessage(parent, QMessageBox::Warning, QObject::tr("Download unsuccessful. No changes made."));
             return;
         }
     }
@@ -136,21 +153,26 @@ void updateMods(QWidget *parent, BaseInstance *instance, ModFolderModel &mods, c
         return;
     }
 
+    const auto dir = mods.dir();
+    const auto errors = runFileOperation<QStringList>(parent, instance, QObject::tr("Verifying and replacing mods…"),
+        [dir, updates, stagedPath](const std::atomic_bool &stopped) {
+            QStringList results;
+            for (int i = 0; i < updates.size(); ++i) {
+                const auto &update = updates[i];
+                const auto old = update.file.fileName();
+                results.append(stopped ? QObject::tr("Update interrupted.")
+                                       : replaceMods(dir, {{old, update.sha512}}, stagedPath(i), update.release, stopped));
+            }
+            return results;
+        });
+    if (!errors || instance->currentStatus() == BaseInstance::Status::Gone)
+        return;
     QStringList failed;
     Modrinth::Identities identities;
     for (int i = 0; i < updates.size(); ++i) {
         const auto &update = updates[i];
         const auto old = update.file.fileName();
-        QString error;
-        try {
-            if (Modrinth::sha512(update.file.filePath()) != update.sha512)
-                error = QObject::tr("The file changed during the update.");
-        } catch (const Exception &e) {
-            error = e.cause();
-        }
-        if (error.isEmpty())
-            error = replaceMods(mods.dir(), {old}, stagedPath(i),
-                                update.release.filename + (old.endsWith(".disabled") ? ".disabled" : ""));
+        const auto &error = errors->at(i);
         if (!error.isEmpty())
             failed.append(old + ": " + error);
         else if (!update.projectId.isEmpty())

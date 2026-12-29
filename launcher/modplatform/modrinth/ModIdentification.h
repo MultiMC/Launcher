@@ -3,6 +3,7 @@
 #include "ModrinthHashLookupRequest.h"
 #include "net/NetJob.h"
 #include <QDir>
+#include <atomic>
 
 namespace Modrinth {
 
@@ -17,7 +18,7 @@ struct Identity
 using Identities = QMap<QString, Identity>;
 Identities cachedIdentities();
 void rememberIdentities(const Identities &added);
-QList<HashLookupData> hashMods(const QDir &mods);
+QList<HashLookupData> hashMods(const QDir &mods, const std::shared_ptr<std::atomic_bool> &stopped);
 
 class IdentifyTask : public Task
 {
@@ -38,7 +39,7 @@ private:
     void finish();
 
     QDir m_mods;
-    bool m_aborted = false;
+    std::shared_ptr<std::atomic_bool> m_aborted = std::make_shared<std::atomic_bool>(false);
     NetJob::Ptr m_job;
     HashLookupRequest::Results m_results;
     QList<std::shared_ptr<QByteArray>> m_titles;

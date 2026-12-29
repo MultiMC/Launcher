@@ -72,9 +72,11 @@ void InstanceImportTask::executeTask()
 
 bool InstanceImportTask::abort()
 {
+    if (m_stopModrinthWork && isRunning())
+        *m_stopModrinthWork = true;
     if (!m_filesNetJob)
     {
-        return false;
+        return m_stopModrinthWork && isRunning();
     }
     m_stopped = true;
     return m_filesNetJob->abort();
@@ -268,11 +270,17 @@ void InstanceImportTask::processMultiMC()
 
 void InstanceImportTask::processModrinth()
 {
+    m_stopModrinthWork = std::make_shared<std::atomic_bool>(false);
+    const auto stopped = m_stopModrinthWork;
     auto pack = std::make_shared<Modrinth::PackManifest>();
     auto watcher = new QFutureWatcher<QString>(this);
     connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, pack] {
         auto error = watcher->result();
         watcher->deleteLater();
+        if (*m_stopModrinthWork) {
+            emitAborted();
+            return;
+        }
         if (!error.isEmpty()) {
             emitFailed(error);
             return;
@@ -283,13 +291,14 @@ void InstanceImportTask::processModrinth()
     });
     const auto archive = m_archivePath;
     const auto staging = m_stagingPath;
-    watcher->setFuture(QtConcurrent::run([archive, staging, pack]() -> QString {
+    watcher->setFuture(QtConcurrent::run([archive, staging, pack, stopped]() -> QString {
         try {
             QTemporaryDir temp(QDir(staging).filePath("pack-XXXXXX"));
             if (!temp.isValid())
                 return tr("Cannot create a temporary folder for the modpack.");
-            *pack = Modrinth::PackManifest::readArchive(archive, QDir(temp.path()));
-            pack->installOverrides(QDir(temp.path()), QDir(staging).filePath(".minecraft"));
+            *pack = Modrinth::PackManifest::readArchive(archive, QDir(temp.path()), Modrinth::caseInsensitivePaths(QDir(staging)));
+            if (!*stopped)
+                pack->installOverrides(QDir(temp.path()), QDir(staging).filePath(".minecraft"));
         } catch (const Exception &error) {
             return error.cause();
         }
@@ -336,17 +345,30 @@ void InstanceImportTask::downloadModrinthFiles(const std::shared_ptr<Modrinth::P
     connect(m_filesNetJob.get(), &NetJob::succeeded, this, [this, pack]()
     {
         m_filesNetJob.reset();
-        try {
-            for (auto &file : pack->files) {
-                if (file.sha512.isEmpty())
-                    file.sha512 = Modrinth::sha512(FS::PathCombine(m_stagingPath, ".minecraft", file.diskPath()));
+        setStatus(tr("Verifying pack files…"));
+        const auto stopped = m_stopModrinthWork;
+        const QDir staging(m_stagingPath);
+        auto watcher = new QFutureWatcher<QString>(this);
+        connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher] {
+            const auto error = watcher->result();
+            watcher->deleteLater();
+            if (*m_stopModrinthWork)
+                emitAborted();
+            else if (error.isEmpty())
+                emitSucceeded();
+            else
+                emitFailed(error);
+        });
+        watcher->setFuture(QtConcurrent::run([staging, pack, stopped]() -> QString {
+            try {
+                pack->verifyInstallation(QDir(staging.filePath(".minecraft")), stopped.get());
+                if (!*stopped)
+                    pack->save(staging);
+                return {};
+            } catch (const Exception &error) {
+                return error.cause();
             }
-            pack->save(QDir(m_stagingPath));
-        } catch (const Exception &error) {
-            emitFailed(error.cause());
-            return;
-        }
-        emitSucceeded();
+        }));
     });
     connect(m_filesNetJob.get(), &NetJob::failed, this, [this](const QString &reason)
     {

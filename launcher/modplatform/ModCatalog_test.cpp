@@ -1,4 +1,5 @@
 #include "ModUpdateTask.h"
+#include "modplatform/modrinth/ModrinthPackManifest.h"
 #include "FileSystem.h"
 #include <JlCompress.h>
 #include <QCryptographicHash>
@@ -37,6 +38,19 @@ class ModCatalogTest : public QObject
     }
 
 private slots:
+    void selectedLookups()
+    {
+        const QList<Modrinth::HashLookupData> files = {
+            {QFileInfo("a.jar"), hash('a')}, {QFileInfo("b.jar.disabled"), hash('b')},
+            {QFileInfo("copy.jar"), hash('a')}, {QFileInfo("unreadable.jar"), {}}
+        };
+        const auto selected = selectedMods(files, {"a.jar", "copy.jar", "unreadable.jar"});
+        QCOMPARE(selected.size(), 1);
+        QCOMPARE(selected.first().hash, hash('a'));
+        QCOMPARE(selectedMods(files, {"b.jar.disabled"}).first().hash, hash('b'));
+        QVERIFY(selectedMods(files, {"missing.jar"}).isEmpty());
+    }
+
     void findUpdates()
     {
         const Catalog catalog{"1.21.1", "fabric"};
@@ -79,6 +93,32 @@ private slots:
         QCOMPARE(count(), 0);
     }
 
+    void disabledFilesDoNotSatisfyUpdates()
+    {
+        const Catalog catalog{"1.21.1", "fabric"};
+        QList<Modrinth::HashLookupData> files = {{QFileInfo("a.jar"), hash('a')}, {QFileInfo("lib.jar.disabled"), hash('c')}};
+        QJsonObject installed{{hash('a'), version('a', "1", "2026-01-01")},
+                              {hash('c'), version('c', "1", "2026-01-01", "release", "library")}};
+        auto next = version('b', "2", "2026-02-01");
+        next["dependencies"] = QJsonArray{QJsonObject{{"project_id", "library"}, {"dependency_type", "required"}}};
+        QJsonObject latest{{hash('a'), next}};
+        auto updates = modrinthUpdates(files, {"a.jar"}, installed, latest, catalog);
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates.first().newDependencies, 1);
+        files[1].fileInfo = QFileInfo("lib.jar");
+        updates = modrinthUpdates(files, {"a.jar"}, installed, latest, catalog);
+        QCOMPARE(updates.size(), 1);
+        QCOMPARE(updates.first().newDependencies, 0);
+        files.append({QFileInfo("new.jar.disabled"), hash('b')});
+        QStringList blocked;
+        QVERIFY(modrinthUpdates(files, {"a.jar"}, installed, latest, catalog, &blocked).isEmpty());
+        QCOMPARE(blocked.size(), 1);
+        QVERIFY(blocked.first().contains("new.jar.disabled"));
+        files.removeLast();
+        latest[hash('a')] = version('b', "2", "2026-02-01", "alpha");
+        QVERIFY(modrinthUpdates(files, {"a.jar"}, installed, latest, catalog).isEmpty());
+    }
+
     void updateChannels()
     {
         auto channels = [](const QString &type) { return updateGroup({{"version_type", type}}, "fabric").channels; };
@@ -111,18 +151,76 @@ private slots:
         FS::write(mods.filePath("old.jar"), "old");
         FS::write(mods.filePath("other.jar"), "other");
         FS::write(staged, "new");
-        QVERIFY(!replaceMods(mods, {"old.jar"}, staged, "other.jar").isEmpty());
-        QVERIFY(!replaceMods(mods, {"old.jar"}, staged, "../new.jar").isEmpty());
-        QVERIFY(!replaceMods(mods, {"old.jar"}, root.filePath("missing.jar"), "new.jar").isEmpty());
-        QVERIFY(!replaceMods(mods, {"old.jar", "missing.jar"}, staged, "new.jar").isEmpty());
+        const Originals old{{"old.jar", Modrinth::sha512(mods.filePath("old.jar"))}};
+        std::atomic_bool stopped(false);
+        Release release{};
+        release.sha512 = QCryptographicHash::hash("new", QCryptographicHash::Sha512);
+        release.filename = "other.jar";
+        QVERIFY(!replaceMods(mods, old, staged, release, stopped).isEmpty());
+        release.filename = "../new.jar";
+        QVERIFY(!replaceMods(mods, old, staged, release, stopped).isEmpty());
+        release.filename = "new.jar";
+        QVERIFY(!replaceMods(mods, old, root.filePath("missing.jar"), release, stopped).isEmpty());
+        auto changed = old;
+        changed.insert("other.jar", hash('a'));
+        QVERIFY(!replaceMods(mods, changed, staged, release, stopped).isEmpty());
+        QCOMPARE(FS::read(mods.filePath("other.jar")), QByteArray("other"));
         QCOMPARE(FS::read(mods.filePath("old.jar")), QByteArray("old"));
         QCOMPARE(mods.entryList(QDir::Files).size(), 2);
-        QCOMPARE(replaceMods(mods, {"old.jar"}, staged, "new.jar.disabled"), QString());
-        QCOMPARE(mods.entryList(QDir::Files), QStringList({"new.jar.disabled", "other.jar"}));
+        QCOMPARE(replaceMods(mods, old, staged, release, stopped), QString());
+        QCOMPARE(mods.entryList(QDir::Files), QStringList({"new.jar", "other.jar"}));
+        QVERIFY(mods.rename("new.jar", "new.jar.disabled"));
         FS::write(staged, "newer");
-        QCOMPARE(replaceMods(mods, {"new.jar.disabled"}, staged, "new.jar.disabled"), QString());
+        const Originals disabled{{"new.jar.disabled", Modrinth::sha512(mods.filePath("new.jar.disabled"))}};
+        QVERIFY(!replaceMods(mods, disabled, staged, release, stopped).isEmpty());
+        QCOMPARE(FS::read(mods.filePath("new.jar.disabled")), QByteArray("new"));
+        release.sha512 = QCryptographicHash::hash("newer", QCryptographicHash::Sha512);
+        QCOMPARE(replaceMods(mods, disabled, staged, release, stopped), QString());
         QCOMPARE(FS::read(mods.filePath("new.jar.disabled")), QByteArray("newer"));
         QCOMPARE(root.entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot), QStringList({"mods"}));
+    }
+
+    void sameFilenameAndStaleConfirmation()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QDir root(folder.path());
+        QDir mods(root.filePath("mods"));
+        QVERIFY(QDir().mkpath(mods.path()));
+        const auto installed = mods.filePath("example.jar");
+        const auto staged = root.filePath("example.jar");
+        QVERIFY(writeMod(mods, "example.jar", "fabric.mod.json", R"({"id":"example","version":"1"})"));
+        QVERIFY(writeMod(root, "example.jar", "fabric.mod.json", R"({"id":"example","version":"2"})"));
+        Release release{};
+        release.filename = "example.jar";
+        release.sha512 = QByteArray::fromHex(Modrinth::sha512(staged).toLatin1());
+        const auto plan = planInstall(mods, staged, release);
+        QVERIFY(plan.error.isEmpty());
+        QCOMPARE(plan.originals.value("example.jar"), Modrinth::sha512(installed));
+        std::atomic_bool stopped(true);
+        QVERIFY(!replaceMods(mods, plan.originals, staged, release, stopped).isEmpty());
+        QCOMPARE(Modrinth::sha512(installed), plan.originals.first());
+        stopped = false;
+        const auto original = FS::read(installed);
+        FS::write(installed, "unrelated edit");
+        QVERIFY(!replaceMods(mods, plan.originals, staged, release, stopped).isEmpty());
+        QCOMPARE(FS::read(installed), QByteArray("unrelated edit"));
+        QVERIFY(!planInstall(mods, staged, release).error.isEmpty());
+        QVERIFY(QFile::remove(installed));
+        FS::write(installed + "/document", "keep");
+        QVERIFY(!replaceMods(mods, plan.originals, staged, release, stopped).isEmpty());
+        QCOMPARE(FS::read(installed + "/document"), QByteArray("keep"));
+        QVERIFY(QDir(installed).removeRecursively());
+#ifndef Q_OS_WIN
+        FS::write(root.filePath("linked"), original);
+        QVERIFY(QFile::link(root.filePath("linked"), installed));
+        QVERIFY(!replaceMods(mods, plan.originals, staged, release, stopped).isEmpty());
+        QVERIFY(QFileInfo(installed).isSymLink());
+        QVERIFY(QFile::remove(installed));
+#endif
+        FS::write(installed, original);
+        QCOMPARE(replaceMods(mods, plan.originals, staged, release, stopped), QString());
+        QCOMPARE(Modrinth::sha512(installed), QString::fromLatin1(release.sha512.toHex()));
     }
 
     void modrinthQuery()

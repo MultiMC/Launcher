@@ -1,5 +1,7 @@
 #include "ModrinthTools.h"
 #include "DesktopServices.h"
+#include "ModFileOperation.h"
+#include "ui/GuiUtil.h"
 #include "ProgressDialog.h"
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
@@ -11,19 +13,16 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFontDatabase>
-#include <QFutureWatcher>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QSplitter>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <QVBoxLayout>
-#include <QtConcurrentRun>
 
 namespace ModrinthTools {
 using namespace Modrinth;
@@ -31,14 +30,16 @@ using namespace Modrinth;
 class Report : public QDialog
 {
 public:
+    enum { PriorityRole = Qt::UserRole + 2 };
+
     Report(QWidget *parent, const QString &title, const QStringList &columns) : QDialog(parent)
     {
         setWindowTitle(title);
-        resize(980, 560);
         auto layout = new QVBoxLayout(this);
         summary = new QLabel;
         summary->setTextFormat(Qt::PlainText);
         summary->setWordWrap(true);
+        summary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         layout->addWidget(summary);
         auto filter = new QLineEdit;
         filter->setPlaceholderText(tr("Filter results"));
@@ -55,15 +56,23 @@ public:
         buttons = new QDialogButtonBox(QDialogButtonBox::Close);
         layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-        connect(filter, &QLineEdit::textChanged, this, [this](const QString &query) {
-            for (int i = 0; i < table->topLevelItemCount(); ++i) {
-                auto row = table->topLevelItem(i);
-                bool match = false;
-                for (int j = 0; j < table->columnCount(); ++j)
-                    match |= row->text(j).contains(query, Qt::CaseInsensitive);
-                row->setHidden(!match);
-            }
-        });
+        connect(filter, &QLineEdit::textChanged, this, &Report::filterRows);
+    }
+
+    void filterRows(const QString &query)
+    {
+        QTreeWidgetItem *first = nullptr;
+        for (int i = 0; i < table->topLevelItemCount(); ++i) {
+            auto row = table->topLevelItem(i);
+            bool match = query.isEmpty();
+            for (int j = 0; !match && j < table->columnCount(); ++j)
+                match = row->text(j).contains(query, Qt::CaseInsensitive);
+            row->setHidden(!match);
+            if (match && (!first || row->data(0, PriorityRole).toInt() > first->data(0, PriorityRole).toInt()))
+                first = row;
+        }
+        if (!table->currentItem() || table->currentItem()->isHidden())
+            table->setCurrentItem(first);
     }
 
     QLabel *summary;
@@ -82,7 +91,7 @@ void identify(QWidget *parent, const QDir &mods)
 
     Report report(parent, QObject::tr("Identify Mods"), {QObject::tr("Installed file"), QObject::tr("Modrinth project"),
                                                         QObject::tr("Version"), QObject::tr("SHA-512")});
-    report.resize(1080, 480);
+    GuiUtil::resizeToScreen(&report, QSize(1080, 480));
     int found = 0;
     int pending = 0;
     for (const auto &file : task.files) {
@@ -121,17 +130,21 @@ void identify(QWidget *parent, const QDir &mods)
         copy->setEnabled(row && !row->text(3).isEmpty());
     });
     QObject::connect(copy, &QPushButton::clicked, &report, [&] {
-        QApplication::clipboard()->setText(report.table->currentItem()->text(3));
+        auto row = report.table->currentItem();
+        if (row && !row->isHidden())
+            QApplication::clipboard()->setText(row->text(3));
     });
     QObject::connect(open, &QPushButton::clicked, &report, [&] {
         auto row = report.table->currentItem();
+        if (!row || row->isHidden())
+            return;
         auto project = QUrl::toPercentEncoding(row->data(0, Qt::UserRole).toString());
         auto version = QUrl::toPercentEncoding(row->data(0, Qt::UserRole + 1).toString());
         DesktopServices::openUrl(QUrl::fromEncoded("https://modrinth.com/mod/" + project + "/version/" + version));
     });
     report.table->setSortingEnabled(true);
     report.table->sortByColumn(0, Qt::AscendingOrder);
-    report.table->setCurrentItem(report.table->topLevelItem(0));
+    report.filterRows({});
     report.exec();
 }
 
@@ -164,7 +177,7 @@ static void showComparison(QWidget *parent, const Comparison &data)
 {
     Report report(parent, QObject::tr("Compare Pack"), {QObject::tr("Recommendation"), QObject::tr("Original pack"),
                                                        QObject::tr("Local instance"), QObject::tr("Incoming pack")});
-    report.resize(1140, 620);
+    GuiUtil::resizeToScreen(&report, QSize(1140, 620));
     report.table->setUniformRowHeights(false);
     report.table->setWordWrap(false);
     report.table->setColumnWidth(0, 195);
@@ -204,7 +217,7 @@ static void showComparison(QWidget *parent, const Comparison &data)
         for (int i = 0; i < values.size(); ++i)
             row->setToolTip(i + 1, values[i]);
         if (decision == Decision::Conflict || decision == Decision::Review) {
-            row->setData(0, Qt::UserRole, decision == Decision::Conflict ? 2 : 1);
+            row->setData(0, Report::PriorityRole, decision == Decision::Conflict ? 2 : 1);
             ++conflicts;
             row->setIcon(0, report.style()->standardIcon(QStyle::SP_MessageBoxWarning));
         }
@@ -242,13 +255,7 @@ static void showComparison(QWidget *parent, const Comparison &data)
         .arg(data.base.name, data.base.version, data.incoming.name, data.incoming.version).arg(changed).arg(conflicts));
     report.table->setSortingEnabled(true);
     report.table->sortByColumn(0, Qt::AscendingOrder);
-    auto first = report.table->topLevelItem(0);
-    for (int i = 1; i < report.table->topLevelItemCount(); ++i) {
-        auto row = report.table->topLevelItem(i);
-        if (row->data(0, Qt::UserRole).toInt() > first->data(0, Qt::UserRole).toInt())
-            first = row;
-    }
-    report.table->setCurrentItem(first);
+    report.filterRows({});
     report.exec();
 }
 
@@ -260,11 +267,11 @@ void compare(QWidget *parent, MinecraftInstance *instance)
     QString original;
     if (!QFileInfo::exists(PackManifest::snapshotPath(root))) {
         original = QFileDialog::getOpenFileName(parent, QObject::tr("No snapshot — choose the original pack first"), {}, filter);
-        if (original.isEmpty())
+        if (original.isEmpty() || instance->currentStatus() == BaseInstance::Status::Gone)
             return;
     }
     auto update = QFileDialog::getOpenFileName(parent, QObject::tr("Choose the incoming pack release"), {}, filter);
-    if (update.isEmpty() || instance->isRunning())
+    if (update.isEmpty() || instance->isRunning() || instance->currentStatus() == BaseInstance::Status::Gone)
         return;
     QMap<QString, QString> versions;
     for (auto it = componentIds().cbegin(); it != componentIds().cend(); ++it) {
@@ -273,32 +280,26 @@ void compare(QWidget *parent, MinecraftInstance *instance)
             versions.insert(it.key(), component->getVersion().isEmpty() ? component->m_version : component->getVersion());
     }
 
-    QTemporaryDir extracted;
-    if (!extracted.isValid()) {
-        QMessageBox::warning(parent, QObject::tr("Compare Pack"), QObject::tr("Cannot create temporary folder."));
+    auto comparison = std::make_shared<Comparison>();
+    const auto error = ModCatalog::runFileOperation<QString>(parent, instance, QObject::tr("Comparing files…"),
+        [root, game, versions, original, update, comparison](const std::atomic_bool &stopped) -> QString {
+            QTemporaryDir extracted;
+            if (!extracted.isValid())
+                return QObject::tr("Cannot create temporary folder.");
+            try {
+                *comparison = comparePacks(root, game, versions, original, update, QDir(extracted.path()), &stopped);
+            } catch (const Exception &error) {
+                return error.cause();
+            }
+            return {};
+        }, true);
+    if (!error || instance->currentStatus() == BaseInstance::Status::Gone || instance->isRunning())
+        return;
+    if (!error->isEmpty()) {
+        QMessageBox::warning(parent, QObject::tr("Compare Pack"), *error);
         return;
     }
-    Comparison comparison;
-    QProgressDialog progress(QObject::tr("Comparing files…"), QString(), 0, 0, parent);
-    progress.setWindowTitle(QObject::tr("Compare Pack"));
-    progress.setMinimumDuration(0);
-    QFutureWatcher<QString> watcher;
-    QObject::connect(&watcher, &QFutureWatcher<QString>::finished, &progress, &QDialog::accept);
-    watcher.setFuture(QtConcurrent::run([&]() -> QString {
-        try {
-            comparison = comparePacks(root, game, versions, original, update, QDir(extracted.path()));
-        } catch (const Exception &error) {
-            return error.cause();
-        }
-        return {};
-    }));
-    progress.exec();
-    watcher.waitForFinished();
-    if (!watcher.result().isEmpty()) {
-        QMessageBox::warning(parent, QObject::tr("Compare Pack"), watcher.result());
-        return;
-    }
-    showComparison(parent, comparison);
+    showComparison(parent, *comparison);
 }
 
 }

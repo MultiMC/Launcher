@@ -29,21 +29,28 @@ allows copying a digest. Identifying a file does not make it pack-managed.
 ## Check for Updates
 
 **Check for Updates** checks the selected mods, or every mod when none are
-selected. The [Modrinth update endpoint](https://docs.modrinth.com/api/operations/getlatestversionsfromhashes/)
-receives installed SHA-512 hashes, the loader and the Minecraft version.
+selected. MultiMC hashes the whole folder locally to detect renamed copies.
+Only distinct hashes from the selection go to Modrinth for recognition
+and [update checks](https://docs.modrinth.com/api/operations/getlatestversionsfromhashes/).
+The update request also includes the loader, Minecraft version and allowed
+release channels.
 A release is only updated to releases, a beta to betas or releases, and an
 alpha to any type. Fabric builds on Quilt stay on Fabric builds. A version
 published earlier is only offered when the installed one does not support
 the instance.
 
 Nothing changes until the player confirms the list. All files are
-downloaded and verified in a temporary folder first. Each old file is moved
-aside and restored if the new one cannot be put in place. Disabled mods
-stay disabled. New required dependencies are counted but not installed.
+downloaded and verified in a temporary folder first. MultiMC moves each
+old file aside, checks its hash against the confirmed version and restores
+it if the check or replacement fails. If the original path is now occupied,
+the error includes the backup location. Disabled mods stay disabled.
+When the latest release is already present but disabled, MultiMC explains
+how to switch versions. Only known enabled mods count towards new required
+dependencies. The player installs any missing dependencies separately.
 Symbolic links are left alone.
 
 Download Mods compares the mod ID in the new JAR with the enabled mods and
-asks before replacing another version.
+asks before replacing another version, including one with the same filename.
 
 ## Import snapshot
 
@@ -56,7 +63,8 @@ Enabled and disabled copies of the same file are both kept. On a
 case-insensitive filesystem, names differing only by case are one file and
 the more specific layer wins.
 
-After successful download verification, the importer atomically writes
+After download verification, the importer checks that all expected files
+are present and match any declared sizes. It then atomically writes
 `modrinth-pack.json` beside `instance.cfg` in the staging directory. Schema 1
 records the archive SHA-512, display name, version, known project and
 release IDs, Minecraft and loader versions, and the pack's file list.
@@ -80,12 +88,16 @@ offline comparison.
 The three inputs are the import snapshot, current files and components,
 and the incoming release. Scan only paths supplied by either pack and
 additional JARs in the mods tree. Treat absence as a distinct state. For
-mods, pair unique equal digests first, then identical paths, then unique
-project IDs from the recognition cache or Modrinth download URLs.
+mods, pair unique equal digests first, then identical paths including the
+disabled suffix, then changes of enabled state and finally unique project
+IDs from the recognition cache or Modrinth download URLs. A local file
+can already match the incoming release even if it has never been identified.
+If an update would overwrite a different local file or two proposed files
+would share a destination, the report flags a conflict.
 Ambiguous replacements are flagged for review. A filename pattern alone
 cannot establish that two different releases belong to the same project.
-An unidentified mod added by the player only flags an incoming mod whose
-filename matches up to the version number.
+An unidentified mod added by the player or removed from the pack only
+flags an incoming mod whose filename matches up to the version number.
 
 Symbolic links are followed for reading. A local path that cannot be read
 is flagged on its own row and the rest of the comparison continues.

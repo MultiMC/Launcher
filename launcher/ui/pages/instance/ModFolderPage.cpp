@@ -22,6 +22,8 @@
 #include <QAbstractItemModel>
 #include <QMenu>
 #include <QSortFilterProxyModel>
+#include <QPointer>
+#include <QTimer>
 
 #include "Application.h"
 
@@ -29,6 +31,7 @@
 #include "ui/dialogs/DownloadModsDialog.h"
 #include "ui/dialogs/ModrinthTools.h"
 #include "ui/dialogs/ModUpdateDialog.h"
+#include "ui/dialogs/ProgressDialog.h"
 #include "ui/GuiUtil.h"
 
 #include "DesktopServices.h"
@@ -41,6 +44,61 @@
 #include "Version.h"
 
 namespace {
+    // The instance watcher can close a WA_DeleteOnClose window from inside
+    // exec(). Keep it alive until every stack-owned child dialog has returned.
+    class ModDialogSession : public QObject
+    {
+    public:
+        ModDialogSession(QWidget *page, BaseInstance *instance) : m_window(page->window())
+        {
+            m_window->installEventFilter(this);
+            const auto dismiss = [page] {
+                const auto dialogs = page->findChildren<QDialog *>();
+                for (int i = dialogs.size() - 1; i >= 0; --i) {
+                    auto dialog = dialogs.at(i);
+                    if (!dialog->isVisible())
+                        continue;
+                    if (auto progress = qobject_cast<ProgressDialog *>(dialog)) {
+                        if (auto task = progress->getTask())
+                            task->abort();
+                    } else {
+                        dialog->reject();
+                    }
+                }
+            };
+            connect(instance, &BaseInstance::statusChanged, this, [dismiss](BaseInstance::Status, BaseInstance::Status status) {
+                if (status == BaseInstance::Status::Gone)
+                    dismiss();
+            });
+            connect(instance, &BaseInstance::runningStatusChanged, this, [dismiss](bool running) {
+                if (running)
+                    dismiss();
+            });
+        }
+
+        ~ModDialogSession() override
+        {
+            if (m_window) {
+                m_window->removeEventFilter(this);
+                if (m_close)
+                    QTimer::singleShot(0, m_window.data(), &QWidget::close);
+            }
+        }
+
+        bool eventFilter(QObject *, QEvent *event) override
+        {
+            if (event->type() != QEvent::Close)
+                return false;
+            m_close = true;
+            event->ignore();
+            return true;
+        }
+
+    private:
+        QPointer<QWidget> m_window;
+        bool m_close = false;
+    };
+
     // FIXME: wasteful
     void RemoveThePrefix(QString & string) {
         QRegularExpression regex(QStringLiteral("^(([Tt][Hh][eE])|([Tt][eE][Hh])) +"));
@@ -155,9 +213,11 @@ ModFolderPage::ModFolderPage(
     ui->actionIdentifyMods->setVisible(id == "mods");
     ui->actionComparePack->setVisible(id == "mods");
     connect(ui->actionIdentifyMods, &QAction::triggered, this, [this] {
+        ModDialogSession session(this, m_inst);
         ModrinthTools::identify(this, m_mods->dir());
     });
     connect(ui->actionComparePack, &QAction::triggered, this, [this] {
+        ModDialogSession session(this, m_inst);
         if (auto instance = dynamic_cast<MinecraftInstance *>(m_inst))
             ModrinthTools::compare(this, instance);
     });
@@ -339,6 +399,7 @@ nonstd::optional<ModCatalog::Catalog> ModFolderPage::modCatalog(const QString &t
 
 void ModFolderPage::on_actionDownloadMods_triggered()
 {
+    ModDialogSession session(this, m_inst);
     if (const auto catalog = modCatalog(tr("Download Mods"))) {
         DownloadModsDialog dialog(m_inst, *m_mods, catalog->minecraft, catalog->loader, this);
         dialog.exec();
@@ -347,6 +408,7 @@ void ModFolderPage::on_actionDownloadMods_triggered()
 
 void ModFolderPage::on_actionUpdateMods_triggered()
 {
+    ModDialogSession session(this, m_inst);
     const auto catalog = modCatalog(tr("Check for Updates"));
     if (!catalog)
         return;

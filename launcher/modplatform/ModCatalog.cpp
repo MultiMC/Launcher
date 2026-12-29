@@ -1,5 +1,7 @@
 #include "ModCatalog.h"
 #include "minecraft/mod/LocalModParseTask.h"
+#include "modplatform/modrinth/ModrinthPackManifest.h"
+#include "Exception.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -38,9 +40,15 @@ static bool validFilename(const QString &name)
         && !name.contains(invalid);
 }
 
+static bool occupied(const QString &path)
+{
+    const QFileInfo info(path);
+    return info.exists() || info.isSymLink();
+}
+
 bool available(const QDir &mods, const QString &name)
 {
-    return validFilename(name) && !mods.exists(name) && !mods.exists(name + ".disabled");
+    return validFilename(name) && !occupied(mods.filePath(name)) && !occupied(mods.filePath(name + ".disabled"));
 }
 
 QString modId(const QFileInfo &jar)
@@ -62,33 +70,108 @@ QMultiMap<QString, QString> enabledMods(const QDir &mods)
     return files;
 }
 
-QString replaceMods(const QDir &mods, const QStringList &old, const QString &staged, const QString &name)
+static bool regularFile(const QString &path)
 {
-    const auto jar = name.endsWith(".disabled") ? name.left(name.size() - 9) : name;
-    if (!validFilename(jar))
-        return QObject::tr("Invalid filename: %1").arg(name);
-    for (const auto &existing : {jar, jar + ".disabled"}) {
-        if (mods.exists(existing) && !old.contains(existing, Qt::CaseInsensitive))
-            return QObject::tr("%1 already exists.").arg(existing);
+    const QFileInfo info(path);
+    return info.isFile() && !info.isSymLink();
+}
+
+InstallPlan planInstall(const QDir &mods, const QString &staged, const Release &release)
+{
+    const auto existing = installedFile(mods, QFileInfo(staged).size(), release.sha512);
+    if (!existing.isEmpty())
+        return {{}, QObject::tr("Already installed as %1.").arg(existing)};
+    const auto id = modId(QFileInfo(staged));
+    Originals originals;
+    if (!id.isEmpty()) {
+        for (const auto &name : enabledMods(mods).values(id)) {
+            const auto path = mods.filePath(name);
+            if (!regularFile(path))
+                return {{}, QObject::tr("Cannot replace a linked or missing mod: %1").arg(name)};
+            try {
+                originals.insert(name, Modrinth::sha512(path));
+            } catch (const Exception &e) {
+                return {{}, e.cause()};
+            }
+            if (modId(QFileInfo(path)) != id)
+                return {{}, QObject::tr("The file changed: %1").arg(name)};
+        }
+    }
+    if (!available(mods, release.filename)) {
+        const QFileInfo target(mods.filePath(release.filename));
+        bool replacingTarget = false;
+        for (auto it = originals.cbegin(); it != originals.cend(); ++it)
+            replacingTarget |= target == QFileInfo(mods.filePath(it.key()));
+        if (!replacingTarget || target.isSymLink() || occupied(target.filePath() + ".disabled"))
+            return {{}, QObject::tr("Another file already uses the name %1.").arg(release.filename)};
+    }
+    return {originals, {}};
+}
+
+QString replaceMods(const QDir &mods, const Originals &old, const QString &staged, const Release &release,
+                    const std::atomic_bool &cancelled)
+{
+    if (!validFilename(release.filename))
+        return QObject::tr("Invalid filename: %1").arg(release.filename);
+    const bool disabled = old.size() == 1 && old.cbegin().key().endsWith(".disabled");
+    const auto name = release.filename + (disabled ? ".disabled" : "");
+    if (!regularFile(staged))
+        return QObject::tr("The downloaded file is missing.");
+    // The download may have been sitting in staging during a prompt or
+    // while other updates were downloading. Recheck it before moving any mods.
+    try {
+        if (Modrinth::sha512(staged) != QString::fromLatin1(release.sha512.toHex()))
+            return QObject::tr("The downloaded file changed: %1").arg(name);
+    } catch (const Exception &e) {
+        return e.cause();
+    }
+    for (auto it = old.cbegin(); it != old.cend(); ++it) {
+        const auto file = it.key();
+        if (QFileInfo(file).fileName() != file || !regularFile(mods.filePath(file)))
+            return QObject::tr("The file changed: %1").arg(file);
     }
     QTemporaryDir backup(QDir::cleanPath(mods.absoluteFilePath("../.mod-backup-XXXXXX")));
     if (!backup.isValid())
         return QObject::tr("Could not create a temporary folder.");
+    // Never let recursive cleanup delete something substituted for a JAR.
+    backup.setAutoRemove(false);
     const QDir saved(backup.path());
     QStringList moved;
-    for (const auto &file : old) {
-        if (!QFile::rename(mods.filePath(file), saved.filePath(file)))
+    QString error;
+    for (auto it = old.cbegin(); it != old.cend(); ++it) {
+        const auto file = it.key();
+        const auto path = saved.filePath(file);
+        if (cancelled || !QFile::rename(mods.filePath(file), path))
             break;
         moved.append(file);
-    }
-    if (moved.size() == old.size() && QFile::rename(staged, mods.filePath(name)))
-        return {};
-    for (const auto &file : moved) {
-        if (!QFile::rename(saved.filePath(file), mods.filePath(file))) {
-            backup.setAutoRemove(false);
-            return QObject::tr("Could not restore %1. A copy is in %2").arg(file, backup.path());
+        // Check the actual file we took out of service, closing the gap
+        // between the confirmation prompt and the rename.
+        try {
+            if (!regularFile(path) || Modrinth::sha512(path) != it.value())
+                error = QObject::tr("The file changed: %1").arg(file);
+        } catch (const Exception &e) {
+            error = e.cause();
         }
+        if (!error.isEmpty())
+            break;
     }
+    if (!cancelled && error.isEmpty() && moved.size() == old.size() && available(mods, release.filename)
+        && QFile::rename(staged, mods.filePath(name))) {
+        for (const auto &file : moved)
+            QFile::remove(saved.filePath(file));
+        QDir().rmdir(saved.path());
+        return {};
+    }
+    QStringList unrestored;
+    for (const auto &file : moved) {
+        if (occupied(mods.filePath(file)) || !QFile::rename(saved.filePath(file), mods.filePath(file)))
+            unrestored.append(file);
+    }
+    if (!unrestored.isEmpty())
+        return QObject::tr("Could not restore %1. A copy is in %2").arg(unrestored.join(", "), backup.path());
+    QDir().rmdir(saved.path());
+    if (!error.isEmpty())
+        return error;
     return QObject::tr("Could not replace the file. It may be in use.");
 }
 

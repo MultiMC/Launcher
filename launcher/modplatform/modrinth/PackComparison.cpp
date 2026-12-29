@@ -29,7 +29,7 @@ static QMap<QString, QString> uniqueMods(const Files &files, QString File::*key)
     for (const auto &file : files) {
         const auto &value = file.*key;
         if (file.isMod() && !value.isEmpty())
-            index.insert(value, index.contains(value) ? QString() : file.path);
+            index.insert(value, index.contains(value) ? QString() : file.diskPath());
     }
     return index;
 }
@@ -48,8 +48,16 @@ static Files pairFiles(const Files &base, Files &unmatched)
     };
     byMod(&File::sha512);
     for (const auto &file : base) {
-        if (!paired.contains(file.path) && unmatched.contains(file.path))
-            paired.insert(file.path, unmatched.take(file.path));
+        const auto path = file.diskPath();
+        if (!paired.contains(path) && unmatched.contains(path))
+            paired.insert(path, unmatched.take(path));
+    }
+    // Prefer an exact destination before considering a change of enabled
+    // state. Either side can contain both copies.
+    for (const auto &file : base) {
+        const auto other = file.disabled ? file.path : file.path + ".disabled";
+        if (!paired.contains(file.diskPath()) && unmatched.contains(other) && unmatched.value(other).path == file.path)
+            paired.insert(file.diskPath(), unmatched.take(other));
     }
     byMod(&File::project);
     return paired;
@@ -66,7 +74,7 @@ static Change compare(const File &base, const File &local, const File &incoming)
         && local.disabled != base.disabled && incoming.disabled == base.disabled;
     auto state = [](const File &file) { return file.sha512 + file.diskPath(); };
     auto action = decide(state(base), state(local), state(incoming));
-    if (keepToggle && action == Decision::Conflict && contents(local) == contents(base))
+    if (action == Decision::Conflict && !incoming.path.isEmpty() && contents(local) == contents(base))
         action = Decision::TakeIncoming;
     if (keepToggle && contents(local) == contents(incoming))
         action = Decision::KeepLocal;
@@ -82,8 +90,12 @@ static QString nameWithoutVersion(const File &file)
     static const QStringList loaders = {"fabric", "forge", "neoforge", "quilt"};
     QStringList name;
     for (const auto &word : QFileInfo(file.path).completeBaseName().toLower().split(separator, QString::SkipEmptyParts)) {
-        if (word.contains(digit))
+        const int pos = word.indexOf(digit);
+        if (pos >= 0) {
+            if (name.isEmpty() && pos > 0)
+                name.append(word.left(pos));
             break;
+        }
         name.append(word);
     }
     while (name.size() > 1 && loaders.contains(name.last()))
@@ -105,44 +117,72 @@ QList<Change> compareFiles(const PackManifest &base, const PackManifest &local, 
     auto added = incoming.files;
     const auto onDisk = pairFiles(base.files, extra);
     const auto next = pairFiles(base.files, added);
+    // The local mod may already be the new release, even when it has
+    // never been identified. Match those files before handling additions.
+    Files missing;
+    for (auto it = next.cbegin(); it != next.cend(); ++it) {
+        if (!onDisk.contains(it.key()))
+            missing.insert(it->diskPath(), it.value());
+    }
+    const auto replacements = pairFiles(missing, extra);
     const auto overlaps = pairFiles(extra, added);
     QList<Change> changes;
-    QSet<QString> unmatchedProjects;
-    QList<File> unmatchedLocal;
+    QList<File> unmatched;
     for (const auto &file : base.files) {
-        const auto current = onDisk.value(file.path);
-        const auto candidate = next.value(file.path);
+        const auto candidate = next.value(file.diskPath());
+        const auto current = onDisk.value(file.diskPath(), replacements.value(candidate.diskPath()));
         if (file.isMod() && candidate.path.isEmpty())
-            unmatchedProjects.insert(file.project);
+            unmatched.append(file);
         changes.append(compare(file, current, candidate));
     }
     for (const auto &file : extra) {
-        const auto candidate = overlaps.value(file.path);
+        const auto candidate = overlaps.value(file.diskPath());
         if (file.isMod() && candidate.path.isEmpty())
-            unmatchedLocal.append(file);
+            unmatched.append(file);
         changes.append(compare({}, file, candidate));
     }
     for (const auto &file : added) {
         auto change = compare({}, {}, file);
-        const bool replacesPackMod = !unmatchedProjects.isEmpty()
-            && (file.project.isEmpty() || unmatchedProjects.contains(QString()) || unmatchedProjects.contains(file.project));
-        const bool replacesLocalMod = std::any_of(unmatchedLocal.cbegin(), unmatchedLocal.cend(),
-                                                  [&file](const File &local) { return mayReplace(local, file); });
-        if (file.isMod() && (replacesPackMod || replacesLocalMod))
+        if (file.isMod() && std::any_of(unmatched.cbegin(), unmatched.cend(),
+                                       [&file](const File &old) { return mayReplace(old, file); }))
             change.decision = Decision::Review;
         changes.append(change);
+    }
+
+    // Preserving toggles can put two incoming files at the same destination.
+    // Check the planned names against local files and each other.
+    QMap<QString, int> occupied;
+    for (int i = 0; i < changes.size(); ++i) {
+        if (!changes.at(i).local.path.isEmpty())
+            occupied.insert(changes.at(i).local.diskPath(), i);
+    }
+    for (int i = 0; i < changes.size(); ++i) {
+        auto &change = changes[i];
+        if (change.decision != Decision::TakeIncoming || change.incoming.path.isEmpty())
+            continue;
+        auto dest = change.incoming;
+        if (change.preserveToggle)
+            dest.disabled = change.local.disabled;
+        const auto other = occupied.value(dest.diskPath(), i);
+        if (other == i) {
+            occupied.insert(dest.diskPath(), i);
+        } else {
+            change.decision = Decision::Conflict;
+            if (!changes[other].local.unreadable)
+                changes[other].decision = Decision::Conflict;
+        }
     }
     return changes;
 }
 
-static bool addLocal(PackManifest &local, const QDir &game, const QString &path, bool disabled)
+static void addLocal(PackManifest &local, const QDir &game, const QString &path, bool disabled)
 {
     File file;
     file.path = path;
     file.disabled = disabled;
     const QFileInfo info(game.filePath(file.diskPath()));
     if (!info.exists() && !info.isSymLink())
-        return false;
+        return;
     try {
         if (!info.isFile())
             throw Exception(QObject::tr("Not a file: %1").arg(file.diskPath()));
@@ -150,59 +190,75 @@ static bool addLocal(PackManifest &local, const QDir &game, const QString &path,
     } catch (const Exception &) {
         file.unreadable = true;
     }
-    local.files.insert(file.path, file);
-    return true;
+    local.files.insert(file.diskPath(), file);
 }
 
 Comparison comparePacks(const QDir &instance, const QDir &game, const QMap<QString, QString> &components,
-                        const QString &original, const QString &update, const QDir &extracted)
+                        const QString &original, const QString &update, const QDir &extracted,
+                        const std::atomic_bool *stopped)
 {
     Comparison result;
+    const bool insensitive = caseInsensitivePaths(game);
     if (original.isEmpty()) {
         result.base = PackManifest::load(instance);
+        if (insensitive)
+            result.base.mergeCaseVariants();
     } else {
         QTemporaryDir temp;
         if (!temp.isValid())
             throw Exception(QObject::tr("Cannot create temporary folder."));
-        result.base = PackManifest::readArchive(original, QDir(temp.path()));
+        result.base = PackManifest::readArchive(original, QDir(temp.path()), insensitive);
     }
-    result.incoming = PackManifest::readArchive(update, extracted);
+    if (stopped && *stopped)
+        return {};
+    result.incoming = PackManifest::readArchive(update, extracted, insensitive);
+    if (stopped && *stopped)
+        return {};
     result.local.components = components;
     const auto identities = cachedIdentities();
-    QSet<QString> paths;
+    QMap<QString, QString> paths;
+    auto localPath = [&](const QString &path) {
+        const auto key = insensitive ? path.normalized(QString::NormalizationForm_C).toCaseFolded() : path;
+        if (!paths.contains(key))
+            paths.insert(key, path);
+        return paths.value(key);
+    };
     QSet<QString> toggleable;
     for (auto pack : {&result.base, &result.incoming}) {
-        for (auto &file : pack->files) {
+        Files destinations;
+        for (auto file : pack->files) {
             if (file.sha512.isEmpty())
                 throw Exception(QObject::tr("Offline comparison requires a SHA-512 hash for %1.").arg(file.path));
             if (identities.contains(file.sha512))
                 file.project = identities.value(file.sha512).projectId;
-            paths.insert(file.path);
+            file.path = localPath(file.path);
+            destinations.insert(file.diskPath(), file);
             if (file.canToggle() || file.disabled)
                 toggleable.insert(file.path);
         }
+        pack->files = destinations;
     }
     QDirIterator it(game.absoluteFilePath("mods"), {"*.jar", "*.jar.disabled"}, QDir::Files,
                     QDirIterator::Subdirectories);
     while (it.hasNext()) {
+        if (stopped && *stopped)
+            return {};
         auto path = game.relativeFilePath(it.next());
         if (path.endsWith(".disabled"))
             path.chop(9);
-        paths.insert(path);
-        toggleable.insert(path);
+        toggleable.insert(localPath(path));
     }
     for (const auto &path : paths) {
-        const bool enabled = addLocal(result.local, game, path, false);
-        const auto disabledPath = path + ".disabled";
-        if (!toggleable.contains(path) || paths.contains(disabledPath))
-            continue;
-        if (enabled)
-            addLocal(result.local, game, disabledPath, false);
-        else
+        if (stopped && *stopped)
+            return {};
+        addLocal(result.local, game, path, false);
+        if (toggleable.contains(path))
             addLocal(result.local, game, path, true);
     }
     auto budget = PackManifest::textBudget;
     for (auto &file : result.local.files) {
+        if (stopped && *stopped)
+            return {};
         if (file.unreadable)
             continue;
         file.project = identities.value(file.sha512).projectId;

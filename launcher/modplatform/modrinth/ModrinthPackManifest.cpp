@@ -22,6 +22,7 @@
 
 #include <QDirIterator>
 #include <QRegularExpression>
+#include <QSet>
 #include <quazip.h>
 
 namespace Modrinth {
@@ -153,30 +154,29 @@ static File indexedFile(const QJsonObject &entry)
     return file;
 }
 
-// A disabled file sharing its name with an enabled one is listed under its full name.
-static File separateCopy(File file)
-{
-    file.path = file.diskPath();
-    file.disabled = false;
-    return file;
-}
-
-static void insertFile(PackManifest &pack, File file)
+static void insertFile(PackManifest &pack, const File &file)
 {
     const auto diskPath = file.diskPath();
-    if (pack.files.contains(diskPath) && pack.files[diskPath].diskPath() == diskPath) {
-        file = separateCopy(file);
-    } else if (pack.files.contains(file.path) && pack.files[file.path].diskPath() != diskPath) {
-        if (file.disabled)
-            file = separateCopy(file);
-        else
-            pack.files.insert(file.path + ".disabled", separateCopy(pack.files.take(file.path)));
-    }
-    const auto existing = pack.files.constFind(file.path);
+    const auto existing = pack.files.constFind(diskPath);
     if (existing != pack.files.cend() && existing->source == file.source
         && (existing->sha512 != file.sha512 || existing->hash != file.hash))
         throw Exception(QObject::tr("Conflicting files in pack: %1").arg(file.path));
-    pack.files.insert(file.path, file);
+    pack.files.insert(diskPath, file);
+}
+
+// Inspect existing names, without writing a probe file into the instance.
+bool caseInsensitivePaths(const QDir &directory)
+{
+    QDir dir(directory);
+    do {
+        const auto names = dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+        for (const auto &name : names) {
+            const auto variant = name == name.toUpper() ? name.toLower() : name.toUpper();
+            if (variant != name && !names.contains(variant) && dir.exists(name))
+                return dir.exists(variant);
+        }
+    } while (dir.cdUp());
+    return false;
 }
 
 void PackManifest::mergeCaseVariants()
@@ -197,15 +197,29 @@ void PackManifest::mergeCaseVariants()
     }
 }
 
-PackManifest PackManifest::readArchive(const QString &path, const QDir &extracted)
+PackManifest PackManifest::readArchive(const QString &path, const QDir &extracted, bool caseInsensitive)
 {
     QuaZip zip(path);
     if (!zip.open(QuaZip::mdUnzip))
         throw Exception(QObject::tr("Cannot open %1").arg(path));
     const auto root = MMCZip::findFolderOfFileInZip(&zip, "modrinth.index.json");
-    if (root.isNull() || !MMCZip::extractSubDirLimited(&zip, root, extracted.absolutePath(), 4LL * 1024 * 1024 * 1024))
+    if (root.isNull())
+        throw Exception(QObject::tr("The pack has no modrinth.index.json."));
+    const auto entries = MMCZip::extractSubDirLimited(&zip, root, extracted.absolutePath(), 4LL * 1024 * 1024 * 1024);
+    if (!entries)
         throw Exception(QObject::tr("Cannot extract the Modrinth pack."));
     zip.close();
+    // A temporary directory may live on a different volume from the game.
+    // Never report one override as two distinct files with identical contents.
+    if (!caseInsensitive && caseInsensitivePaths(extracted)) {
+        QSet<QString> names;
+        for (const auto &name : *entries) {
+            const auto key = name.normalized(QString::NormalizationForm_C).toCaseFolded();
+            if (names.contains(key))
+                throw Exception(QObject::tr("The temporary folder cannot keep both spellings of %1.").arg(extracted.relativeFilePath(name)));
+            names.insert(key);
+        }
+    }
     auto index = Json::requireObject(Json::requireDocument(extracted.filePath("modrinth.index.json")));
     if (Json::requireInteger(index, "formatVersion") != 1 || Json::requireString(index, "game") != "minecraft")
         throw Exception(QObject::tr("Unsupported Modrinth pack format."));
@@ -233,7 +247,6 @@ PackManifest PackManifest::readArchive(const QString &path, const QDir &extracte
             insertFile(pack, file);
         }
     }
-    const bool caseInsensitive = extracted.exists("MODRINTH.INDEX.JSON");
     if (caseInsensitive)
         pack.mergeCaseVariants();
     auto budget = textBudget;
@@ -242,6 +255,20 @@ PackManifest PackManifest::readArchive(const QString &path, const QDir &extracte
             file.readConfigText(extracted.filePath(file.source + "/" + file.diskPath()), budget);
     }
     return pack;
+}
+
+void PackManifest::verifyInstallation(const QDir &game, const std::atomic_bool *stopped)
+{
+    for (auto &file : files) {
+        if (stopped && *stopped)
+            return;
+        const QFileInfo info(game.filePath(file.diskPath()));
+        if (!info.isFile() || info.isSymLink() || (file.size >= 0 && info.size() != file.size))
+            throw Exception(QObject::tr("Missing or incomplete pack file: %1").arg(file.diskPath()));
+        // The download validator already checked the supplied digest.
+        if (file.sha512.isEmpty())
+            file.sha512 = sha512(info.filePath());
+    }
 }
 
 void PackManifest::installOverrides(const QDir &extracted, const QDir &game) const
@@ -298,17 +325,18 @@ PackManifest PackManifest::load(const QDir &instance)
     pack.versionId = object.value("versionId").toString();
     pack.components = readComponents(Json::requireObject(object, "dependencies"));
     for (const auto &entry : Json::requireIsArrayOf<QJsonObject>(object, "files")) {
-        File file;
-        file.path = checkedPath(Json::requireString(entry, "path"));
+        // Older snapshots stored a coexisting disabled copy with its full
+        // filename and disabled=false. Normalize that spelling on read.
+        auto file = fileAt(Json::requireString(entry, "path"));
         file.source = Json::requireString(entry, "source");
         file.text = entry.value("text").toString();
         file.sha512 = Json::requireString(entry, "sha512");
         file.optional = Json::requireBoolean(entry, "optional");
-        file.disabled = Json::requireBoolean(entry, "disabled");
+        file.disabled = Json::requireBoolean(entry, "disabled") || file.disabled;
         file.project = entry.value("projectId").toString();
-        if (pack.files.contains(file.path) || ModCatalog::parseSha512(file.sha512.toLatin1()).isEmpty())
+        if (pack.files.contains(file.diskPath()) || ModCatalog::parseSha512(file.sha512.toLatin1()).isEmpty())
             throw Exception(QObject::tr("Invalid snapshot entry: %1").arg(file.path));
-        pack.files.insert(file.path, file);
+        pack.files.insert(file.diskPath(), file);
     }
     return pack;
 }
