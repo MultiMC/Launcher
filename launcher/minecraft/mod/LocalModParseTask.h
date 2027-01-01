@@ -1,6 +1,7 @@
 #pragma once
 #include <QRunnable>
 #include <QDebug>
+#include <QImage>
 #include <QObject>
 #include "Mod.h"
 #include "ModDetails.h"
@@ -12,13 +13,14 @@ public:
     struct Result {
         QString id;
         std::shared_ptr<ModDetails> details;
+        QImage icon;
     };
     using ResultPtr = std::shared_ptr<Result>;
     ResultPtr result() const {
         return m_result;
     }
 
-    LocalModParseTask(int token, Mod::ModType type, const QFileInfo & modFile);
+    LocalModParseTask(int token, Mod::ModType type, const QFileInfo & modFile, bool loadIcon = false);
     void run();
 
 signals:
@@ -33,5 +35,6 @@ private:
     int m_token;
     Mod::ModType m_type;
     QFileInfo m_modFile;
+    bool m_loadIcon;
     ResultPtr m_result;
 };

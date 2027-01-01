@@ -14,4 +14,5 @@ struct ModDetails
     QString description;
     QStringList authors;
     QString credits;
+    QString iconPath;
 };

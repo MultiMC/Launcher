@@ -16,6 +16,7 @@
 #pragma once
 #include <QFileInfo>
 #include <QDateTime>
+#include <QIcon>
 #include <QList>
 #include <memory>
 
@@ -66,6 +67,10 @@ public:
     }
 
     const ModDetails &details() const;
+    const QIcon &icon() const
+    {
+        return m_icon;
+    }
 
     QString name() const;
     QString version() const;
@@ -95,10 +100,11 @@ public:
         m_resolving = resolving;
         m_resolutionTicket = resolutionTicket;
     }
-    void finishResolvingWithDetails(std::shared_ptr<ModDetails> details){
+    void finishResolvingWithDetails(std::shared_ptr<ModDetails> details, const QIcon &icon){
         m_resolving = false;
         m_resolved = true;
         m_localDetails = details;
+        m_icon = icon;
     }
 
 protected:
@@ -112,4 +118,5 @@ protected:
     int m_resolutionTicket = 0;
     ModType m_type = MOD_UNKNOWN;
     std::shared_ptr<ModDetails> m_localDetails;
+    QIcon m_icon;
 };
