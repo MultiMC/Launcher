@@ -1,3 +1,4 @@
+#include "ModDependencyTask.h"
 #include "ModUpdateTask.h"
 #include "modplatform/modrinth/ModrinthPackManifest.h"
 #include "FileSystem.h"
@@ -38,6 +39,94 @@ class ModCatalogTest : public QObject
     }
 
 private slots:
+    void resolveRequiredDependencies()
+    {
+        const Catalog catalog{"1.21.1", "fabric"};
+        auto root = version('a', "root1", "2026-01-01", "release", "root");
+        root["dependencies"] = QJsonArray{
+            QJsonObject{{"project_id", "library"}, {"dependency_type", "required"}},
+            QJsonObject{{"project_id", "bridge"}, {"dependency_type", "required"}},
+            QJsonObject{{"project_id", "extra"}, {"dependency_type", "optional"}}
+        };
+        auto bridge = version('b', "bridge1", "2026-01-01", "release", "bridge");
+        bridge["dependencies"] = QJsonArray{QJsonObject{{"version_id", "library1"}, {"dependency_type", "required"}}};
+        auto library = version('c', "library1", "2026-01-01", "release", "library");
+        library["dependencies"] = QJsonArray{QJsonObject{{"project_id", "root"}, {"dependency_type", "required"}}};
+        auto other = version('d', "library2", "2026-02-01", "release", "library");
+        other["dependencies"] = QJsonArray{QJsonObject{{"project_id", "unavailable"}, {"dependency_type", "required"}}};
+        const auto release = catalog.release(root, "root");
+        QVERIFY(release);
+        QCOMPARE(release->dependencies.size(), 2);
+        QCOMPARE(resolveDependencies(catalog, {*release}, {}, {}).request, catalog.versionsUrl("library"));
+        const auto pinned = QUrl("https://api.modrinth.com/v2/version/library1");
+        const QMap<QUrl, QJsonDocument> responses{
+            {catalog.versionsUrl("library"), QJsonDocument(QJsonArray{other, library})},
+            {catalog.versionsUrl("bridge"), QJsonDocument(QJsonArray{bridge})},
+            {catalog.versionsUrl("unavailable"), QJsonDocument(QJsonArray{})},
+            {pinned, QJsonDocument(library)}
+        };
+        auto result = resolveDependencies(catalog, {*release}, {}, responses);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QVERIFY(result.request.isEmpty());
+        QCOMPARE(result.downloads.size(), 2);
+        QCOMPARE(result.downloads.at(0).versionId, QString("library1"));
+        QCOMPARE(result.downloads.at(1).versionId, QString("bridge1"));
+        result = resolveDependencies(catalog, {*release}, {{QFileInfo("renamed.jar"), hash('c')}}, responses);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QCOMPARE(result.downloads.size(), 1);
+        QCOMPARE(result.installed.value("renamed.jar"), hash('c'));
+        result = resolveDependencies(catalog, {*release}, {{QFileInfo("renamed.jar.disabled"), hash('c')}}, responses);
+        QVERIFY(result.error.contains("renamed.jar.disabled"));
+    }
+
+    void unresolvedRequiredDependency()
+    {
+        const Catalog catalog{"1.21.1", "fabric"};
+        Release root{};
+        root.projectId = "root";
+        root.versionId = "root1";
+        root.dependencies = {{"library", "library1", {}}};
+        auto library = version('a', "library1", "2026-01-01", "release", "library");
+        library["loaders"] = QJsonArray{"forge"};
+        const QUrl url("https://api.modrinth.com/v2/version/library1");
+        QVERIFY(!resolveDependencies(catalog, {root}, {}, {{url, QJsonDocument(library)}}).error.isEmpty());
+        root.dependencies = {{{}, {}, "external.jar"}};
+        QVERIFY(resolveDependencies(catalog, {root}, {}, {}).error.contains("external.jar"));
+    }
+
+    void installDependencyBatch()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QDir root(folder.path());
+        QDir mods(root.filePath("mods"));
+        FS::write(mods.filePath("old.jar"), "old");
+        FS::write(mods.filePath("library.jar"), "occupied");
+        const auto stagedMod = root.filePath("staged-mod.jar");
+        const auto stagedLibrary = root.filePath("staged-library.jar");
+        FS::write(stagedMod, "new");
+        FS::write(stagedLibrary, "library");
+        Release mod{}, library{};
+        mod.filename = "new.jar";
+        mod.sha512 = QCryptographicHash::hash("new", QCryptographicHash::Sha512);
+        library.filename = "library.jar";
+        library.sha512 = QCryptographicHash::hash("library", QCryptographicHash::Sha512);
+        const QList<FileChange> changes{
+            {{{"old.jar", Modrinth::sha512(mods.filePath("old.jar"))}}, stagedMod, mod, false},
+            {{}, stagedLibrary, library, true}
+        };
+        std::atomic_bool stopped(false);
+        QVERIFY(!replaceMods(mods, changes, {}, stopped).isEmpty());
+        QCOMPARE(FS::read(mods.filePath("old.jar")), QByteArray("old"));
+        QCOMPARE(FS::read(mods.filePath("library.jar")), QByteArray("occupied"));
+        QVERIFY(!mods.exists("new.jar"));
+        QVERIFY(QFile::remove(mods.filePath("library.jar")));
+        FS::write(stagedMod, "new");
+        FS::write(stagedLibrary, "library");
+        QCOMPARE(replaceMods(mods, changes, {}, stopped), QString());
+        QCOMPARE(mods.entryList(QDir::Files), QStringList({"library.jar", "new.jar"}));
+    }
+
     void selectedLookups()
     {
         const QList<Modrinth::HashLookupData> files = {

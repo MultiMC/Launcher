@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QUrlQuery>
 
@@ -108,22 +109,74 @@ InstallPlan planInstall(const QDir &mods, const QString &staged, const Release &
     return {originals, {}};
 }
 
-QString replaceMods(const QDir &mods, const Originals &old, const QString &staged, const Release &release,
-                    const std::atomic_bool &cancelled)
+static QString destination(const FileChange &change)
 {
-    if (!validFilename(release.filename))
-        return QObject::tr("Invalid filename: %1").arg(release.filename);
-    const bool disabled = old.size() == 1 && old.cbegin().key().endsWith(".disabled");
-    const auto name = release.filename + (disabled ? ".disabled" : "");
-    if (!regularFile(staged))
-        return QObject::tr("The downloaded file is missing.");
-    // The download may have been sitting in staging during a prompt or
-    // while other updates were downloading. Recheck it before moving any mods.
+    const bool disabled = change.originals.size() == 1 && change.originals.cbegin().key().endsWith(".disabled");
+    return change.release.filename + (disabled ? ".disabled" : "");
+}
+
+static QString verifyFile(const QString &path, const QString &hash)
+{
     try {
-        if (Modrinth::sha512(staged) != QString::fromLatin1(release.sha512.toHex()))
-            return QObject::tr("The downloaded file changed: %1").arg(name);
+        if (!regularFile(path) || Modrinth::sha512(path) != hash)
+            return QObject::tr("The file is missing or changed: %1").arg(QFileInfo(path).fileName());
     } catch (const Exception &e) {
         return e.cause();
+    }
+    return {};
+}
+
+QString replaceMods(const QDir &mods, const QList<FileChange> &changes, const Originals &requiredInstalled,
+                    const std::atomic_bool &cancelled)
+{
+    const auto interrupted = QObject::tr("Mod installation was interrupted.");
+    Originals old;
+    QSet<QString> destinations;
+    QSet<QString> stagedIds;
+    QMultiMap<QString, QString> dependencyIds;
+    for (const auto &change : changes) {
+        if (cancelled)
+            return interrupted;
+        if (!validFilename(change.release.filename))
+            return QObject::tr("Invalid filename: %1").arg(change.release.filename);
+        const auto key = change.release.filename.toCaseFolded();
+        if (destinations.contains(key))
+            return QObject::tr("More than one download uses the name %1.").arg(change.release.filename);
+        destinations.insert(key);
+        const auto verified = verifyFile(change.staged, QString::fromLatin1(change.release.sha512.toHex()));
+        if (!verified.isEmpty())
+            return verified;
+        for (auto it = change.originals.cbegin(); it != change.originals.cend(); ++it) {
+            if (old.contains(it.key()))
+                return QObject::tr("Two downloads would replace %1.").arg(it.key());
+            old.insert(it.key(), it.value());
+        }
+        if (!destination(change).endsWith(".disabled")) {
+            const auto id = modId(QFileInfo(change.staged));
+            if (id.isEmpty())
+                continue;
+            if (stagedIds.contains(id))
+                return QObject::tr("More than one download provides mod ID %1.").arg(id);
+            stagedIds.insert(id);
+            if (change.dependency)
+                dependencyIds.insert(id, change.release.filename);
+        }
+    }
+    if (!dependencyIds.isEmpty()) {
+        const auto installed = enabledMods(mods);
+        for (auto it = dependencyIds.cbegin(); it != dependencyIds.cend(); ++it) {
+            for (const auto &name : installed.values(it.key())) {
+                if (!old.contains(name))
+                    return QObject::tr("Required mod %1 conflicts with installed file %2.").arg(it.value(), name);
+            }
+        }
+    }
+    for (auto it = requiredInstalled.cbegin(); it != requiredInstalled.cend(); ++it) {
+        if (old.contains(it.key()))
+            return QObject::tr("An installed dependency would be replaced: %1.").arg(it.key());
+        const auto verified = verifyFile(mods.filePath(it.key()), it.value());
+        if (!verified.isEmpty())
+            return verified;
     }
     for (auto it = old.cbegin(); it != old.cend(); ++it) {
         const auto file = it.key();
@@ -137,6 +190,7 @@ QString replaceMods(const QDir &mods, const Originals &old, const QString &stage
     backup.setAutoRemove(false);
     const QDir saved(backup.path());
     QStringList moved;
+    QList<FileChange> installed;
     QString error;
     for (auto it = old.cbegin(); it != old.cend(); ++it) {
         const auto file = it.key();
@@ -144,35 +198,62 @@ QString replaceMods(const QDir &mods, const Originals &old, const QString &stage
         if (cancelled || !QFile::rename(mods.filePath(file), path))
             break;
         moved.append(file);
-        // Check the actual file we took out of service, closing the gap
-        // between the confirmation prompt and the rename.
-        try {
-            if (!regularFile(path) || Modrinth::sha512(path) != it.value())
-                error = QObject::tr("The file changed: %1").arg(file);
-        } catch (const Exception &e) {
-            error = e.cause();
-        }
+        error = verifyFile(path, it.value());
         if (!error.isEmpty())
             break;
     }
-    if (!cancelled && error.isEmpty() && moved.size() == old.size() && available(mods, release.filename)
-        && QFile::rename(staged, mods.filePath(name))) {
+    if (error.isEmpty() && moved.size() != old.size())
+        error = QObject::tr("Could not move an installed mod aside. It may be in use.");
+    for (const auto &change : changes) {
+        if (cancelled || !error.isEmpty())
+            break;
+        const auto name = destination(change);
+        if (!available(mods, change.release.filename) || !QFile::rename(change.staged, mods.filePath(name))) {
+            error = QObject::tr("Could not install %1. Its destination may be occupied.").arg(name);
+            break;
+        }
+        installed.append(change);
+    }
+    if (!cancelled && error.isEmpty()) {
         for (const auto &file : moved)
             QFile::remove(saved.filePath(file));
         QDir().rmdir(saved.path());
         return {};
     }
+
     QStringList unrestored;
+    const QString rollback = saved.filePath("rollback");
+    if (!installed.isEmpty())
+        saved.mkdir("rollback");
+    for (const auto &change : installed) {
+        const auto name = destination(change);
+        const auto live = mods.filePath(name);
+        const auto aside = QDir(rollback).filePath(name);
+        if (!QFile::rename(live, aside)) {
+            unrestored.append(name);
+        } else if (verifyFile(aside, QString::fromLatin1(change.release.sha512.toHex())).isEmpty()) {
+            if (!QFile::remove(aside))
+                unrestored.append(name);
+        } else if (!QFile::rename(aside, live)) {
+            // Something replaced our file. Keep that file if we can't put it back.
+            unrestored.append(name);
+        }
+    }
     for (const auto &file : moved) {
         if (occupied(mods.filePath(file)) || !QFile::rename(saved.filePath(file), mods.filePath(file)))
             unrestored.append(file);
     }
+    QDir().rmdir(rollback);
     if (!unrestored.isEmpty())
-        return QObject::tr("Could not restore %1. A copy is in %2").arg(unrestored.join(", "), backup.path());
+        return QObject::tr("Could not roll back %1. Check the mods folder and %2.").arg(unrestored.join(", "), backup.path());
     QDir().rmdir(saved.path());
-    if (!error.isEmpty())
-        return error;
-    return QObject::tr("Could not replace the file. It may be in use.");
+    return error.isEmpty() ? interrupted : error;
+}
+
+QString replaceMods(const QDir &mods, const Originals &old, const QString &staged, const Release &release,
+                    const std::atomic_bool &cancelled)
+{
+    return replaceMods(mods, {{old, staged, release, false}}, {}, cancelled);
 }
 
 static QString jsonParameter(const QJsonArray &array)
@@ -262,13 +343,15 @@ nonstd::optional<Release> Catalog::release(const QJsonObject &version, const QSt
     const auto hash = parseSha512(file.value("hashes").toObject().value("sha512").toString().toLatin1());
     if (!validFilename(name) || hash.isEmpty() || !url.isValid() || url.scheme() != "https" || url.host() != "cdn.modrinth.com")
         return nonstd::nullopt;
-    int required = 0;
-    for (const auto &dep : version.value("dependencies").toArray()) {
-        if (dep.toObject().value("dependency_type") == "required")
-            ++required;
+    QList<Dependency> dependencies;
+    for (const auto &entry : version.value("dependencies").toArray()) {
+        const auto dep = entry.toObject();
+        if (dep.value("dependency_type") == "required")
+            dependencies.append({dep.value("project_id").toString(), dep.value("version_id").toString(),
+                                 dep.value("file_name").toString()});
     }
-    return Release{version.value("version_number").toString(), name, url, hash, version.value("id").toString(), required,
-                   version.value("version_type").toString()};
+    return Release{version.value("version_number").toString(), name, url, hash, version.value("id").toString(), dependencies,
+                    version.value("version_type").toString(), id};
 }
 
 QList<Release> Catalog::releases(const QJsonDocument &document, const QString &id) const

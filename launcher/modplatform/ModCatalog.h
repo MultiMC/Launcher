@@ -20,14 +20,21 @@ struct Project {
     QList<QUrl> gallery;
 };
 
+struct Dependency {
+    QString projectId;
+    QString versionId;
+    QString filename;
+};
+
 struct Release {
     QString version;
     QString filename;
     QUrl url;
     QByteArray sha512;
     QString versionId;
-    int requiredDependencies;
+    QList<Dependency> dependencies;
     QString channel;
+    QString projectId;
 
     QString label() const;
 };
@@ -55,6 +62,14 @@ struct InstallPlan {
     QString error;
 };
 InstallPlan planInstall(const QDir &mods, const QString &staged, const Release &release);
+struct FileChange {
+    Originals originals;
+    QString staged;
+    Release release;
+    bool dependency;
+};
+QString replaceMods(const QDir &mods, const QList<FileChange> &changes, const Originals &requiredInstalled,
+                    const std::atomic_bool &cancelled);
 QString replaceMods(const QDir &mods, const Originals &old, const QString &staged, const Release &release,
                     const std::atomic_bool &cancelled);
 }

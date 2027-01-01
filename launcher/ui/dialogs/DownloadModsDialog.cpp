@@ -3,9 +3,9 @@
 #include "Application.h"
 #include "BuildConfig.h"
 #include "ModFileOperation.h"
+#include "modplatform/ModDependencyTask.h"
 #include "ProgressDialog.h"
 #include "minecraft/mod/ModFolderModel.h"
-#include "net/ChecksumValidator.h"
 #include "net/NetJob.h"
 #include "ui/widgets/DetailRowDelegate.h"
 #include "ui/widgets/ElidedLabel.h"
@@ -421,8 +421,8 @@ void DownloadModsDialog::selectRelease(int index)
         m_status->setText(tr("The destination is occupied or disabled."));
         return;
     }
-    if (release.requiredDependencies)
-        m_status->setText(tr("Install required dependencies separately (%n).", nullptr, release.requiredDependencies));
+    if (!release.dependencies.isEmpty())
+        m_status->setText(tr("Required dependencies will be installed if needed."));
     else
         m_status->clear();
     m_install->setEnabled(true);
@@ -435,29 +435,31 @@ void DownloadModsDialog::install()
         return;
     const auto release = m_releases.at(index);
     const auto dir = m_mods.dir();
+    DependencyTask dependencies(dir, m_catalog, {release});
+    if (!release.dependencies.isEmpty()) {
+        ProgressDialog progress(this);
+        progress.setWindowTitle(tr("Checking required dependencies"));
+        progress.setSkipButton(true, tr("Cancel"));
+        if (progress.execWithTask(&dependencies) != QDialog::Accepted) {
+            if (!dependencies.wasAborted())
+                m_status->setText(dependencies.failReason());
+            return;
+        }
+    }
+    if (m_instance->isRunning() || m_instance->currentStatus() == BaseInstance::Status::Gone)
+        return;
+    const auto releases = QList<Release>{release} + dependencies.plan.downloads;
     QTemporaryDir staging(QDir::cleanPath(dir.absoluteFilePath("../.mod-install-XXXXXX")));
     if (!staging.isValid()) {
         m_status->setText(tr("Could not create a temporary folder."));
         return;
     }
-    auto download = [this](Net::Download::Ptr action, const QString &message) {
-        action->setStallTimeout(30000);
-        NetJob job(message, APPLICATION->network());
-        job.addNetAction(action);
-        ProgressDialog progress(this);
-        progress.setSkipButton(true, tr("Cancel"));
-        progress.setWindowTitle(message);
-        if (progress.execWithTask(&job) != QDialog::Accepted) {
-            m_status->setText(tr("Download unsuccessful. No changes made."));
-            return false;
-        }
-        return true;
-    };
-    auto path = QDir(staging.path()).filePath(release.filename);
-    auto action = Net::Download::makeFile(release.url, path);
-    action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Sha512, release.sha512));
-    if (!download(action, tr("Downloading %1").arg(release.filename)))
+    const QDir staged(staging.path());
+    const auto path = stagedModPath(staged, 0);
+    if (!downloadModFiles(this, staged, releases, tr("Downloading mods"))) {
+        m_status->setText(tr("Download unsuccessful. No changes made."));
         return;
+    }
     const auto plan = runFileOperation<InstallPlan>(this, m_instance, tr("Checking installed mods…"),
         [dir, path, release](const std::atomic_bool &) { return planInstall(dir, path, release); });
     if (!plan || m_instance->isRunning() || m_instance->currentStatus() == BaseInstance::Status::Gone)
@@ -480,9 +482,13 @@ void DownloadModsDialog::install()
             return;
         }
     }
-    const auto error = runFileOperation<QString>(this, m_instance, tr("Installing mod…"),
-        [dir, copies, path, release](const std::atomic_bool &stopped) {
-            return replaceMods(dir, copies, path, release, stopped);
+    QList<FileChange> changes{{copies, path, release, false}};
+    for (int i = 1; i < releases.size(); ++i)
+        changes.append({{}, stagedModPath(staged, i), releases.at(i), true});
+    const auto requiredInstalled = dependencies.plan.installed;
+    const auto error = runFileOperation<QString>(this, m_instance, tr("Installing mods…"),
+        [dir, changes, requiredInstalled](const std::atomic_bool &stopped) {
+            return replaceMods(dir, changes, requiredInstalled, stopped);
         });
     if (!error)
         return;
@@ -490,9 +496,11 @@ void DownloadModsDialog::install()
         m_status->setText(tr("Could not install %1. %2").arg(release.filename, *error));
         return;
     }
+    rememberModFiles(releases);
     m_mods.update();
     m_install->setEnabled(false);
-    m_status->setText(tr("Installed %1").arg(release.filename));
+    m_status->setText(releases.size() == 1 ? tr("Installed %1").arg(release.filename)
+        : tr("Installed %1 and %n required dependency(s).", nullptr, releases.size() - 1).arg(release.filename));
 }
 
 void DownloadModsDialog::populatePacks(QMenu *menu)

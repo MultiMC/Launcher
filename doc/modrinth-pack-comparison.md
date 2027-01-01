@@ -39,18 +39,20 @@ alpha to any type. Fabric builds on Quilt stay on Fabric builds. A version
 published earlier is only offered when the installed one does not support
 the instance.
 
-Nothing changes until the player confirms the list. All files are
-downloaded and verified in a temporary folder first. MultiMC moves each
-old file aside, checks its hash against the confirmed version and restores
-it if the check or replacement fails. If the original path is now occupied,
-the error includes the backup location. Disabled mods stay disabled.
+Nothing changes until the player confirms the list. All updates and missing
+required dependencies are downloaded and verified in a temporary folder first.
+MultiMC moves the old files aside, checks their hashes and rolls back the batch
+if installation fails. If a file can't be restored, the error includes the
+backup location. Disabled mods stay disabled and don't pull in dependencies.
 When the latest release is already present but disabled, MultiMC explains
-how to switch versions. Only known enabled mods count towards new required
-dependencies. The player installs any missing dependencies separately.
-Symbolic links are left alone.
+how to switch versions. Symbolic links are left alone.
 
 Download Mods compares the mod ID in the new JAR with the enabled mods and
 asks before replacing another version, including one with the same filename.
+Both flows follow Modrinth's required dependencies recursively, honor pinned
+versions, and reuse compatible enabled files by comparing hashes locally.
+Optional dependencies are skipped. A conflicting version or a disabled
+required dependency must be resolved before installation can proceed.
 
 ## Import snapshot
 

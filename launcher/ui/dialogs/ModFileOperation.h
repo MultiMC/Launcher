@@ -1,6 +1,12 @@
 #pragma once
 
+#include "Application.h"
 #include "BaseInstance.h"
+#include "ProgressDialog.h"
+#include "modplatform/ModCatalog.h"
+#include "modplatform/modrinth/ModIdentification.h"
+#include "net/ChecksumValidator.h"
+#include "net/Download.h"
 #include <QCloseEvent>
 #include <QFutureWatcher>
 #include <QProgressDialog>
@@ -9,6 +15,37 @@
 #include <nonstd/optional>
 
 namespace ModCatalog {
+
+inline QString stagedModPath(const QDir &staging, int index)
+{
+    return staging.filePath(QString::number(index) + ".jar");
+}
+
+inline bool downloadModFiles(QWidget *parent, const QDir &staging, const QList<Release> &releases, const QString &title)
+{
+    NetJob job(title, APPLICATION->network());
+    for (int i = 0; i < releases.size(); ++i) {
+        const auto &release = releases.at(i);
+        auto action = Net::Download::makeFile(release.url, stagedModPath(staging, i));
+        action->setStallTimeout(30000);
+        action->addValidator(new Net::ChecksumValidator(QCryptographicHash::Sha512, release.sha512));
+        job.addNetAction(action);
+    }
+    ProgressDialog progress(parent);
+    progress.setWindowTitle(title);
+    progress.setSkipButton(true, QObject::tr("Cancel"));
+    return progress.execWithTask(&job) == QDialog::Accepted;
+}
+
+inline void rememberModFiles(const QList<Release> &releases)
+{
+    Modrinth::Identities identities;
+    for (const auto &release : releases) {
+        identities.insert(QString::fromLatin1(release.sha512.toHex()),
+                          {release.projectId, release.versionId, release.version, {}});
+    }
+    Modrinth::rememberIdentities(identities);
+}
 
 // The dialog must stay modal until a write has completed or rolled back.
 // Read-only work owns its inputs and can finish after the dialog is dismissed.

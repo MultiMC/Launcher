@@ -691,6 +691,8 @@ set(LOGIC_SOURCES
     ${ATLAUNCHER_SOURCES}
     modplatform/ModCatalog.cpp
     modplatform/ModCatalog.h
+    modplatform/ModDependencyTask.cpp
+    modplatform/ModDependencyTask.h
     modplatform/ModUpdateTask.cpp
     modplatform/ModUpdateTask.h
     ${MODRINTH_SOURCES}
