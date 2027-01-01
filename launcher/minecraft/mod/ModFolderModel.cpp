@@ -21,12 +21,14 @@
 #include <QString>
 #include <QFileSystemWatcher>
 #include <QDebug>
+#include <QPixmap>
 #include "ModFolderLoadTask.h"
 #include <QThreadPool>
 #include <algorithm>
 #include "LocalModParseTask.h"
 
-ModFolderModel::ModFolderModel(const QString &dir) : QAbstractListModel(), m_dir(dir)
+ModFolderModel::ModFolderModel(const QString &dir, bool loadIcons)
+    : QAbstractListModel(), m_loadIcons(loadIcons), m_dir(dir)
 {
     FS::ensureFolderPathExists(m_dir.absolutePath());
     m_dir.setFilter(QDir::Readable | QDir::NoDotAndDotDot | QDir::Files | QDir::Dirs);
@@ -140,12 +142,14 @@ void ModFolderModel::finishUpdate()
     {
         QSet<QString> added = newSet;
         added.subtract(currentSet);
-        beginInsertRows(QModelIndex(), mods.size(), mods.size() + added.size() - 1);
-        for(auto & addedMod: added) {
-            mods.append(newMods[addedMod]);
-            resolveMod(mods.last());
+        if (!added.isEmpty()) {
+            beginInsertRows(QModelIndex(), mods.size(), mods.size() + added.size() - 1);
+            for(auto & addedMod: added) {
+                mods.append(newMods[addedMod]);
+                resolveMod(mods.last());
+            }
+            endInsertRows();
         }
-        endInsertRows();
     }
 
     // update index
@@ -174,7 +178,7 @@ void ModFolderModel::resolveMod(Mod& m)
         return;
     }
 
-    auto task = new LocalModParseTask(nextResolutionTicket, m.type(), m.filename());
+    auto task = new LocalModParseTask(nextResolutionTicket, m.type(), m.filename(), m_loadIcons);
     auto result = task->result();
     result->id = m.mmc_id();
     activeTickets.insert(nextResolutionTicket, result);
@@ -193,9 +197,15 @@ void ModFolderModel::finishModParse(int token)
     }
     auto result = *iter;
     activeTickets.remove(token);
-    int row = modsIndex[result->id];
+    auto indexIt = modsIndex.constFind(result->id);
+    if (indexIt == modsIndex.cend())
+        return;
+    int row = *indexIt;
     auto & mod = mods[row];
-    mod.finishResolvingWithDetails(result->details);
+    QIcon icon;
+    if (!result->icon.isNull())
+        icon = QIcon(QPixmap::fromImage(result->icon));
+    mod.finishResolvingWithDetails(result->details, icon);
     emit dataChanged(index(row), index(row, columnCount(QModelIndex()) - 1));
 }
 
@@ -380,6 +390,11 @@ QVariant ModFolderModel::data(const QModelIndex &index, int role) const
             return QVariant();
         }
 
+    case Qt::DecorationRole:
+        if (column == NameColumn && !mods[row].icon().isNull())
+            return mods[row].icon();
+        return QVariant();
+
     case Qt::ToolTipRole:
         return mods[row].mmc_id();
 
@@ -450,6 +465,12 @@ bool ModFolderModel::setModStatus(int row, ModFolderModel::ModStatusAction actio
     }
     modsIndex.remove(oldId);
     modsIndex[newId] = row;
+    if (mod.isResolving()) {
+        // The worker may have opened the old path after the rename. Restart on the new path.
+        activeTickets.remove(mod.resolutionTicket());
+        mod.setResolving(false, 0);
+        resolveMod(mod);
+    }
     emit dataChanged(index(row, 0), index(row, columnCount(QModelIndex()) - 1));
     return true;
 }

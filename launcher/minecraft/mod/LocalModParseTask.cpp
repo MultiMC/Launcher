@@ -1,9 +1,13 @@
 #include "LocalModParseTask.h"
 
+#include <QBuffer>
+#include <QImageReader>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QMap>
+#include <QtEndian>
 #include <quazip.h>
 #include <quazipfile.h>
 #include <toml.h>
@@ -12,6 +16,121 @@
 #include "FileSystem.h"
 
 namespace {
+
+constexpr int IconThumbnailSize = 64;
+constexpr int MaxIconDimension = 1024;
+constexpr quint64 MaxIconBytes = 5 * 1024 * 1024;
+constexpr int PngSignatureSize = 8;
+constexpr int PngChunkOverhead = 12; // Length, type and CRC.
+
+QString ReadIconPath(const QJsonValue &icon)
+{
+    if (icon.isString())
+        return icon.toString();
+
+    QMap<int, QString> paths;
+    const auto variants = icon.toObject();
+    for (auto it = variants.begin(); it != variants.end(); ++it)
+    {
+        bool validSize = false;
+        const int size = it.key().toInt(&validSize);
+        const auto path = it.value().toString();
+        if (validSize && size > 0 && size <= MaxIconDimension && !path.isEmpty())
+            paths.insert(size, path);
+    }
+    if (paths.isEmpty())
+        return {};
+
+    // Prefer the smallest variant big enough for a high-DPI thumbnail.
+    const auto match = paths.lowerBound(IconThumbnailSize);
+    return match == paths.end() ? paths.last() : match.value();
+}
+
+QByteArray PngThumbnailData(const QByteArray &png)
+{
+    const int headerLength = 13;
+    if (png.size() < PngSignatureSize + PngChunkOverhead + headerLength)
+        return {};
+    const auto header = png.constData() + PngSignatureSize;
+    if (qFromBigEndian<quint32>(header) != headerLength || QLatin1String(header + 4, 4) != "IHDR")
+        return {};
+    const auto width = qFromBigEndian<quint32>(header + 8);
+    const auto height = qFromBigEndian<quint32>(header + 12);
+    if (width == 0 || height == 0 || width > MaxIconDimension || height > MaxIconDimension)
+        return {};
+
+    // Keep pixel data, transparency and simple color hints. Compressed text
+    // and profiles aren't needed for thumbnails and can inflate independently.
+    QByteArray image = png.left(PngSignatureSize);
+    image.reserve(png.size());
+    int offset = PngSignatureSize;
+    while (png.size() - offset >= PngChunkOverhead)
+    {
+        const auto chunk = png.constData() + offset;
+        const auto length = qFromBigEndian<quint32>(chunk);
+        if (length > quint32(png.size() - offset - PngChunkOverhead))
+            return {};
+
+        const int chunkSize = int(length) + PngChunkOverhead;
+        const QLatin1String type(chunk + 4, 4);
+        const bool critical = chunk[4] >= 'A' && chunk[4] <= 'Z';
+        if (critical || type == "tRNS" || type == "sRGB" || type == "gAMA" || type == "cHRM")
+            image.append(chunk, chunkSize);
+        if (type == "IEND")
+            return image;
+        offset += chunkSize;
+    }
+    return {};
+}
+
+QImage ReadModIcon(QuaZip &zip, QString path)
+{
+    // A leading slash also refers to the JAR root. Never resolve a path outside the archive.
+    if (path.startsWith('/'))
+        path.remove(0, 1);
+    if (path.isEmpty() || !zip.setCurrentFile(path, QuaZip::csSensitive))
+        return {};
+
+    QuaZipFileInfo64 entry;
+    if (!zip.getCurrentFileInfo(&entry) || entry.uncompressedSize == 0 ||
+        entry.uncompressedSize > MaxIconBytes || entry.compressedSize > MaxIconBytes)
+        return {};
+
+    QuaZipFile file(&zip);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const qint64 expectedBytes = entry.uncompressedSize;
+    auto data = file.read(expectedBytes + 1);
+    const auto readError = file.getZipError();
+    file.close();
+    if (readError != UNZ_OK || file.getZipError() != UNZ_OK || data.size() != expectedBytes)
+        return {};
+
+    QByteArray format;
+    if (data.startsWith("\x89PNG\r\n\x1a\n"))
+    {
+        data = PngThumbnailData(data);
+        format = "png";
+    }
+    else if (data.startsWith("\xff\xd8\xff"))
+        format = "jpeg";
+    if (format.isEmpty() || data.isEmpty())
+        return {};
+
+    QBuffer buffer;
+    buffer.setData(data);
+    if (!buffer.open(QIODevice::ReadOnly))
+        return {};
+
+    QImageReader reader(&buffer, format);
+    reader.setAutoDetectImageFormat(false);
+    const auto size = reader.size();
+    if (size.isEmpty() || size.width() > MaxIconDimension || size.height() > MaxIconDimension)
+        return {};
+    if (size.width() > IconThumbnailSize || size.height() > IconThumbnailSize)
+        reader.setScaledSize(size.scaled(IconThumbnailSize, IconThumbnailSize, Qt::KeepAspectRatio));
+    return reader.read();
+}
 
 // NEW format
 // https://github.com/MinecraftForge/FML/wiki/FML-mod-information-file/6f62b37cea040daf350dc253eae6326dd9c822c3
@@ -57,6 +176,7 @@ std::shared_ptr<ModDetails> ReadMCModInfo(QByteArray contents)
             details->authors.append(author.toString());
         }
         details->credits = firstObj.value("credits").toString();
+        details->iconPath = firstObj.value("logoFile").toString();
         return details;
     };
     QJsonParseError jsonError;
@@ -214,6 +334,15 @@ std::shared_ptr<ModDetails> ReadMCModTOML(QByteArray contents)
     }
     details->homeurl = homeurl;
 
+    auto logoDatum = toml_string_in(tomlModsTable0, "logoFile");
+    if (!logoDatum.ok)
+        logoDatum = toml_string_in(tomlData, "logoFile");
+    if (logoDatum.ok)
+    {
+        details->iconPath = QString::fromUtf8(logoDatum.u.s);
+        free(logoDatum.u.s);
+    }
+
     // this seems to be recursive, so it should free everything
     toml_free(tomlData);
 
@@ -235,6 +364,7 @@ std::shared_ptr<ModDetails> ReadFabricModInfo(QByteArray contents)
 
     details->name = object.contains("name") ? object.value("name").toString() : details->mod_id;
     details->description = object.value("description").toString();
+    details->iconPath = ReadIconPath(object.value("icon"));
 
     if (schemaVersion >= 1)
     {
@@ -281,6 +411,7 @@ std::shared_ptr<ModDetails> ReadQuiltModInfo(QByteArray contents)
         {
             QJsonObject metadata = loader.value("metadata").toObject();
             details->name = metadata.contains("name") ? metadata.value("name").toString() : details->mod_id;
+            details->iconPath = ReadIconPath(metadata.value("icon"));
 
             if (metadata.contains("description"))
             {
@@ -357,10 +488,11 @@ std::shared_ptr<ModDetails> ReadLiteModInfo(QByteArray contents)
 
 }
 
-LocalModParseTask::LocalModParseTask(int token, Mod::ModType type, const QFileInfo& modFile):
+LocalModParseTask::LocalModParseTask(int token, Mod::ModType type, const QFileInfo& modFile, bool loadIcon):
     m_token(token),
     m_type(type),
     m_modFile(modFile),
+    m_loadIcon(loadIcon),
     m_result(new Result())
 {
 }
@@ -373,7 +505,7 @@ void LocalModParseTask::processAsZip()
 
     QuaZipFile file(&zip);
 
-    if (zip.setCurrentFile("META-INF/mods.toml"))
+    if (zip.setCurrentFile("META-INF/mods.toml") || zip.setCurrentFile("META-INF/neoforge.mods.toml"))
     {
         if (!file.open(QIODevice::ReadOnly))
         {
@@ -419,9 +551,6 @@ void LocalModParseTask::processAsZip()
                 file.close();
             }
         }
-
-        zip.close();
-        return;
     }
     else if (zip.setCurrentFile("mcmod.info"))
     {
@@ -433,8 +562,6 @@ void LocalModParseTask::processAsZip()
 
         m_result->details = ReadMCModInfo(file.readAll());
         file.close();
-        zip.close();
-        return;
     }
     else if (zip.setCurrentFile("fabric.mod.json"))
     {
@@ -446,8 +573,6 @@ void LocalModParseTask::processAsZip()
 
         m_result->details = ReadFabricModInfo(file.readAll());
         file.close();
-        zip.close();
-        return;
     }
     else if (zip.setCurrentFile("quilt.mod.json"))
     {
@@ -459,9 +584,6 @@ void LocalModParseTask::processAsZip()
 
         m_result->details = ReadQuiltModInfo(file.readAll());
         file.close();
-        zip.close();
-        return;
-
     }
     else if (zip.setCurrentFile("forgeversion.properties"))
     {
@@ -473,10 +595,10 @@ void LocalModParseTask::processAsZip()
 
         m_result->details = ReadForgeInfo(file.readAll());
         file.close();
-        zip.close();
-        return;
     }
 
+    if (m_loadIcon && m_result->details)
+        m_result->icon = ReadModIcon(zip, m_result->details->iconPath);
     zip.close();
 }
 

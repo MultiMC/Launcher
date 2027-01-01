@@ -52,7 +52,7 @@ public:
         Enable,
         Toggle
     };
-    ModFolderModel(const QString &dir);
+    ModFolderModel(const QString &dir, bool loadIcons = false);
 
     virtual QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     virtual bool setData(const QModelIndex &index, const QVariant &value, int role = Qt::EditRole) override;
@@ -133,6 +133,7 @@ signals:
 private:
     void resolveMod(Mod& m);
     bool setModStatus(int index, ModStatusAction action);
+    bool m_loadIcons;
 
 protected:
     QFileSystemWatcher *m_watcher;

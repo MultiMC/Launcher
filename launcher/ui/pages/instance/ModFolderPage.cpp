@@ -158,6 +158,8 @@ ModFolderPage::ModFolderPage(
     m_filterModel->setSourceModel(m_mods.get());
     m_filterModel->setFilterKeyColumn(-1);
     ui->modTreeView->setModel(m_filterModel);
+    if (id == "mods")
+        ui->modTreeView->setIconSize(QSize(20, 20));
     ui->modTreeView->installEventFilter(this);
     ui->modTreeView->sortByColumn(1, Qt::AscendingOrder);
     ui->modTreeView->setContextMenuPolicy(Qt::CustomContextMenu);
