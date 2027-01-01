@@ -1,21 +1,26 @@
 #include "ModDependencyTask.h"
 
 #include "Application.h"
+#include "BuildConfig.h"
 #include "modplatform/modrinth/ModIdentification.h"
-#include "net/Download.h"
 
 #include <QFutureWatcher>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QRegularExpression>
+#include <QTimer>
 #include <QtConcurrentRun>
 
 namespace ModCatalog {
 namespace {
 
 constexpr int MaxLookups = 128;
+constexpr qint64 MaxMetadataResponse = 8 * 1024 * 1024;
+constexpr qint64 MaxMetadataTotal = 32 * 1024 * 1024;
 
 bool validId(const QString &id)
 {
-    static const QRegularExpression identifier("^[A-Za-z0-9]{1,64}$");
+    static const QRegularExpression identifier(R"(\A[A-Za-z0-9]{1,64}\z)");
     return identifier.match(id).hasMatch();
 }
 
@@ -37,6 +42,30 @@ DependencyPlan failed(const QString &message)
 QString hash(const Release &release)
 {
     return QString::fromLatin1(release.sha512.toHex());
+}
+
+QList<Release> compatibleVersions(Catalog catalog, const QString &project, const QString &pin,
+                                  const QMap<QUrl, QJsonDocument> &responses, QUrl &request)
+{
+    const QStringList loaders = catalog.loader == "quilt" ? QStringList{"quilt", "fabric"} : QStringList{catalog.loader};
+    QList<Release> choices;
+    for (const auto &loader : loaders) {
+        catalog.loader = loader;
+        const auto url = pin.isEmpty() ? catalog.versionsUrl(project) : versionUrl(pin);
+        const auto found = responses.constFind(url);
+        if (found == responses.cend()) {
+            request = url;
+            return {};
+        }
+        if (pin.isEmpty()) {
+            choices.append(catalog.releases(*found, project));
+        } else if (found->object().value("id") == pin) {
+            const auto release = catalog.release(found->object(), project);
+            if (release)
+                choices.append(*release);
+        }
+    }
+    return choices;
 }
 
 }
@@ -72,23 +101,30 @@ DependencyPlan resolveDependencies(const Catalog &catalog, const QList<Release> 
             for (const auto &edge : parent.dependencies) {
                 auto project = edge.projectId;
                 if ((!project.isEmpty() && !validId(project)) || (!edge.versionId.isEmpty() && !validId(edge.versionId))
-                    || (project.isEmpty() && edge.versionId.isEmpty()))
-                    return failed(QObject::tr("%1 has a required dependency that Modrinth cannot resolve automatically: %2.")
-                                  .arg(parent.filename, edge.filename.isEmpty() ? QObject::tr("unknown file") : edge.filename));
+                    || (project.isEmpty() && edge.versionId.isEmpty())) {
+                    result.error = QObject::tr("%1 has a required dependency that Modrinth cannot resolve automatically: %2.")
+                                   .arg(parent.filename, edge.filename.isEmpty() ? QObject::tr("unknown file") : edge.filename);
+                    continue;
+                }
 
                 if (project.isEmpty()) {
                     const auto url = versionUrl(edge.versionId);
                     if (!responses.contains(url))
                         return need(url);
                     project = responses.value(url).object().value("project_id").toString();
-                    if (!validId(project))
-                        return failed(QObject::tr("Modrinth did not return a project for version %1.").arg(edge.versionId));
+                    if (!validId(project)) {
+                        result.error = QObject::tr("Modrinth did not return a project for version %1.").arg(edge.versionId);
+                        continue;
+                    }
                 }
                 if (!edge.versionId.isEmpty()) {
                     const auto existing = requiredPins.value(project);
-                    if (!existing.isEmpty() && existing != edge.versionId)
-                        return failed(QObject::tr("Required versions of project %1 conflict (%2 and %3).")
-                                      .arg(project, existing, edge.versionId));
+                    if (!existing.isEmpty() && existing != edge.versionId) {
+                        // Other edges can still replace one of the releases that introduced these pins.
+                        result.error = QObject::tr("Required versions of project %1 conflict (%2 and %3).")
+                                       .arg(project, existing, edge.versionId);
+                        continue;
+                    }
                     requiredPins.insert(project, edge.versionId);
                 }
 
@@ -97,31 +133,21 @@ DependencyPlan resolveDependencies(const Catalog &catalog, const QList<Release> 
                 if (previous != selected.cend()) {
                     if (pin.isEmpty() || previous->versionId == pin)
                         continue;
-                    if (selectedRoots.contains(project))
-                        return failed(QObject::tr("%1 requires a different version of selected mod %2.")
-                                      .arg(parent.filename, previous->filename));
+                    if (selectedRoots.contains(project)) {
+                        if (requiredPins.contains(project))
+                            result.error = QObject::tr("%1 requires a different version of selected mod %2.")
+                                           .arg(parent.filename, previous->filename);
+                        continue;
+                    }
                     pins.insert(project, pin);
                     retry = true;
                     break;
                 }
 
-                QList<Release> choices;
-                auto compatible = catalog;
-                const QStringList loaders = catalog.loader == "quilt" ? QStringList{"quilt", "fabric"} : QStringList{catalog.loader};
-                for (const auto &loader : loaders) {
-                    compatible.loader = loader;
-                    const auto url = pin.isEmpty() ? compatible.versionsUrl(project) : versionUrl(pin);
-                    if (!responses.contains(url))
-                        return need(url);
-                    const auto response = responses.value(url);
-                    if (pin.isEmpty()) {
-                        choices.append(compatible.releases(response, project));
-                    } else if (response.object().value("id") == pin) {
-                        const auto release = compatible.release(response.object(), project);
-                        if (release)
-                            choices.append(*release);
-                    }
-                }
+                QUrl request;
+                const auto choices = compatibleVersions(catalog, project, pin, responses, request);
+                if (!request.isEmpty())
+                    return need(request);
                 if (choices.isEmpty()) {
                     // Another branch may replace the version that introduced this requirement.
                     result.error = QObject::tr("No compatible version of required project %1 for %2.").arg(project, parent.filename);
@@ -172,11 +198,19 @@ DependencyTask::DependencyTask(const QDir &mods, const Catalog &catalog, const Q
 {
 }
 
+DependencyTask::~DependencyTask()
+{
+    if (m_reply) {
+        m_reply->disconnect(this);
+        m_reply->abort();
+    }
+}
+
 bool DependencyTask::abort()
 {
     *m_cancelled = true;
-    if (m_job)
-        m_job->abort();
+    if (m_reply)
+        m_reply->abort();
     return true;
 }
 
@@ -216,32 +250,46 @@ void DependencyTask::resolve()
         emitSucceeded();
         return;
     }
-    if (m_responses.size() >= MaxLookups) {
-        emitFailed(tr("This mod requires too many dependency lookups."));
+    const qint64 limit = qMin(MaxMetadataResponse, MaxMetadataTotal - m_metadataBytes);
+    if (m_responses.size() >= MaxLookups || limit <= 0) {
+        emitFailed(tr("This installation requires too much dependency information."));
         return;
     }
 
     setStatus(tr("Resolving required mods on Modrinth…"));
+    setProgress(0, 0);
     const auto url = plan.request;
-    m_response.clear();
-    m_job = new NetJob(tr("Modrinth dependencies"), APPLICATION->network());
-    auto action = Net::Download::makeByteArray(url, &m_response);
-    action->setStallTimeout(15000);
-    m_job->addNetAction(action);
-    connect(m_job.get(), &Task::finished, this, [this, url] {
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader, BuildConfig.USER_AGENT);
+    auto reply = APPLICATION->network()->get(request);
+    m_reply = reply;
+    reply->setReadBufferSize(limit + 1);
+    QTimer::singleShot(15000, reply, &QNetworkReply::abort);
+    connect(reply, &QNetworkReply::readyRead, this, [reply, limit] {
+        if (reply->bytesAvailable() > limit)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, url, limit] {
+        m_reply = nullptr;
         if (wasAborted()) {
             emitAborted();
             return;
         }
-        const auto response = QJsonDocument::fromJson(m_response);
-        if (!m_job->wasSuccessful() || response.isNull()) {
+        if (reply->error() != QNetworkReply::NoError || reply->bytesAvailable() > limit) {
             emitFailed(tr("Could not load required mod information from Modrinth."));
             return;
         }
+        const auto bytes = reply->read(limit + 1);
+        const auto response = QJsonDocument::fromJson(bytes);
+        if (bytes.size() > limit || response.isNull()) {
+            emitFailed(tr("Modrinth returned invalid dependency information."));
+            return;
+        }
+        m_metadataBytes += bytes.size();
         m_responses.insert(url, response);
         resolve();
     });
-    m_job->start();
 }
 
 }

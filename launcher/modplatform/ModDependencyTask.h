@@ -2,7 +2,11 @@
 
 #include "ModCatalog.h"
 #include "modplatform/modrinth/ModrinthHashLookupRequest.h"
-#include "net/NetJob.h"
+#include "tasks/Task.h"
+#include <QPointer>
+#include <memory>
+
+class QNetworkReply;
 
 namespace ModCatalog {
 
@@ -21,6 +25,7 @@ class DependencyTask : public Task
 {
 public:
     DependencyTask(const QDir &mods, const Catalog &catalog, const QList<Release> &roots, const QStringList &replaced = {});
+    ~DependencyTask() override;
     bool canAbort() const override { return true; }
     bool abort() override;
     bool wasAborted() const { return *m_cancelled; }
@@ -39,8 +44,8 @@ private:
     QList<Modrinth::HashLookupData> m_files;
     QMap<QUrl, QJsonDocument> m_responses;
     std::shared_ptr<std::atomic_bool> m_cancelled = std::make_shared<std::atomic_bool>(false);
-    QByteArray m_response;
-    NetJob::Ptr m_job;
+    qint64 m_metadataBytes = 0;
+    QPointer<QNetworkReply> m_reply;
 };
 
 }

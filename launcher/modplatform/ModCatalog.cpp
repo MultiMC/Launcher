@@ -214,6 +214,9 @@ QString replaceMods(const QDir &mods, const QList<FileChange> &changes, const Or
         }
         installed.append(change);
     }
+    // A dependency reused from disk may have changed while the batch was installed.
+    for (auto it = requiredInstalled.cbegin(); it != requiredInstalled.cend() && !cancelled && error.isEmpty(); ++it)
+        error = verifyFile(mods.filePath(it.key()), it.value());
     if (!cancelled && error.isEmpty()) {
         for (const auto &file : moved)
             QFile::remove(saved.filePath(file));

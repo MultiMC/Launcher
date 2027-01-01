@@ -94,6 +94,45 @@ private slots:
         QVERIFY(resolveDependencies(catalog, {root}, {}, {}).error.contains("external.jar"));
     }
 
+    void resolveTentativePinConflict()
+    {
+        const Catalog catalog{"1.21.1", "fabric"};
+        auto required = [](const QString &project, const QString &pin = QString()) {
+            return QJsonObject{{"project_id", project}, {"version_id", pin}, {"dependency_type", "required"}};
+        };
+        auto root = version('a', "root1", "2026-01-01", "release", "root");
+        root["dependencies"] = QJsonArray{required("library"), required("guard"), required("bridge")};
+        auto newer = version('b', "library2", "2026-02-01", "release", "library");
+        newer["dependencies"] = QJsonArray{required("shared", "shared2")};
+        const auto older = version('c', "library1", "2026-01-01", "release", "library");
+        auto guard = version('d', "guard1", "2026-01-01", "release", "guard");
+        guard["dependencies"] = QJsonArray{required("shared", "shared1")};
+        auto bridge = version('e', "bridge1", "2026-01-01", "release", "bridge");
+        bridge["dependencies"] = QJsonArray{required("library", "library1")};
+        const QMap<QUrl, QJsonDocument> responses{
+            {catalog.versionsUrl("library"), QJsonDocument(QJsonArray{newer, older})},
+            {catalog.versionsUrl("guard"), QJsonDocument(QJsonArray{guard})},
+            {catalog.versionsUrl("bridge"), QJsonDocument(QJsonArray{bridge})},
+            {QUrl("https://api.modrinth.com/v2/version/library1"), QJsonDocument(older)},
+            {QUrl("https://api.modrinth.com/v2/version/shared1"), QJsonDocument(version('f', "shared1", "2026-01-01", "release", "shared"))},
+            {QUrl("https://api.modrinth.com/v2/version/shared2"), QJsonDocument(version('1', "shared2", "2026-02-01", "release", "shared"))}
+        };
+        const auto release = catalog.release(root, "root");
+        QVERIFY(release);
+        const auto result = resolveDependencies(catalog, {*release}, {}, responses);
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QVERIFY(result.request.isEmpty());
+        QStringList versions;
+        for (const auto &item : result.downloads)
+            versions.append(item.versionId);
+        QCOMPARE(versions, QStringList({"library1", "guard1", "bridge1", "shared1"}));
+
+        root["dependencies"] = QJsonArray{required("library"), required("guard")};
+        const auto conflicting = catalog.release(root, "root");
+        QVERIFY(conflicting);
+        QVERIFY(resolveDependencies(catalog, {*conflicting}, {}, responses).error.contains("shared"));
+    }
+
     void installDependencyBatch()
     {
         QTemporaryDir folder;
