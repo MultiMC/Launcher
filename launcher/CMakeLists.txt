@@ -499,6 +499,16 @@ add_unit_test(ModFolderModel
     LIBS Launcher_logic
     )
 
+add_unit_test(ModrinthPack
+    SOURCES modplatform/modrinth/ModrinthPack_test.cpp
+    LIBS Launcher_logic
+    )
+
+add_unit_test(ModCatalog
+    SOURCES modplatform/ModCatalog_test.cpp
+    LIBS Launcher_logic
+    )
+
 add_unit_test(ParseUtils
     SOURCES minecraft/ParseUtils_test.cpp
     LIBS Launcher_logic
@@ -631,6 +641,10 @@ set(ATLAUNCHER_SOURCES
 )
 
 set(MODRINTH_SOURCES
+    modplatform/modrinth/PackComparison.cpp
+    modplatform/modrinth/PackComparison.h
+    modplatform/modrinth/ModIdentification.cpp
+    modplatform/modrinth/ModIdentification.h
     modplatform/modrinth/ModrinthPackManifest.cpp
     modplatform/modrinth/ModrinthPackManifest.h
     modplatform/modrinth/ModrinthInstanceExportTask.h
@@ -675,6 +689,12 @@ set(LOGIC_SOURCES
     ${FTBA_SOURCES}
     ${TECHNIC_SOURCES}
     ${ATLAUNCHER_SOURCES}
+    modplatform/ModCatalog.cpp
+    modplatform/ModCatalog.h
+    modplatform/ModDependencyTask.cpp
+    modplatform/ModDependencyTask.h
+    modplatform/ModUpdateTask.cpp
+    modplatform/ModUpdateTask.h
     ${MODRINTH_SOURCES}
 )
 
@@ -917,6 +937,13 @@ SET(LAUNCHER_SOURCES
     ui/dialogs/VersionSelectDialog.h
     ui/dialogs/CreateShortcutDialog.cpp
     ui/dialogs/CreateShortcutDialog.h
+    ui/dialogs/ModUpdateDialog.cpp
+    ui/dialogs/ModUpdateDialog.h
+    ui/dialogs/ModFileOperation.h
+    ui/dialogs/ModrinthTools.cpp
+    ui/dialogs/ModrinthTools.h
+    ui/dialogs/DownloadModsDialog.cpp
+    ui/dialogs/DownloadModsDialog.h
     ui/dialogs/ModrinthExportDialog.cpp
     ui/dialogs/ModrinthExportDialog.h
 

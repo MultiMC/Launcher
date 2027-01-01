@@ -95,9 +95,11 @@ void InstanceExportTask::executeTask()
         QFile file(filePath);
 
         if (file.open(QFile::ReadOnly)) {
-            QByteArray contents = file.readAll();
             QCryptographicHash hasher(QCryptographicHash::Sha512);
-            hasher.addData(contents);
+            if (!hasher.addData(&file)) {
+                emitFailed(tr("Cannot read %1").arg(filePath));
+                return;
+            }
             QString hash = hasher.result().toHex();
 
             hashes.append(HashLookupData {
@@ -112,7 +114,7 @@ void InstanceExportTask::executeTask()
 
     m_response.reset(new QList<HashLookupResponseData>);
 
-    m_netJob->addNetAction(HashLookupRequest::make(hashes, m_response.get()));
+    m_netJob->addNetAction(HashLookupRequest::make(hashes, m_response));
 
     connect(m_netJob.get(), &NetJob::succeeded, this, &InstanceExportTask::lookupSucceeded);
     connect(m_netJob.get(), &NetJob::failed, this, &InstanceExportTask::lookupFailed);

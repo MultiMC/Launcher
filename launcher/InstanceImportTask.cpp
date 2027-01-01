@@ -39,9 +39,9 @@
 #include <algorithm>
 #include <iterator>
 
-InstanceImportTask::InstanceImportTask(const QUrl sourceUrl)
+InstanceImportTask::InstanceImportTask(const QUrl &sourceUrl, const QString &projectId, const QString &versionId)
+    : m_sourceUrl(sourceUrl), m_projectId(projectId), m_versionId(versionId)
 {
-    m_sourceUrl = sourceUrl;
 }
 
 void InstanceImportTask::executeTask()
@@ -72,9 +72,11 @@ void InstanceImportTask::executeTask()
 
 bool InstanceImportTask::abort()
 {
+    if (m_stopModrinthWork && isRunning())
+        *m_stopModrinthWork = true;
     if (!m_filesNetJob)
     {
-        return false;
+        return m_stopModrinthWork && isRunning();
     }
     m_stopped = true;
     return m_filesNetJob->abort();
@@ -141,8 +143,9 @@ void InstanceImportTask::processZipPack()
         {
             // process as Modrinth pack
             qDebug() << "Modrinth:" << modrinthFound;
-            root = modrinthFound;
-            m_modpackType = ModpackType::Modrinth;
+            m_packZip.reset();
+            processModrinth();
+            return;
         }
     }
     if(m_modpackType == ModpackType::Unknown)
@@ -207,9 +210,6 @@ void InstanceImportTask::extractFinished()
         case ModpackType::Technic:
             processTechnic();
             return;
-        case ModpackType::Modrinth:
-            processModrinth();
-            return;
         case ModpackType::Unknown:
             emitFailed(tr("Archive does not contain a recognized modpack type."));
             return;
@@ -268,198 +268,46 @@ void InstanceImportTask::processMultiMC()
     emitSucceeded();
 }
 
-namespace {
-bool mergeOverrides(const QString &fromDir, const QString &toDir) {
-    QDir dir(fromDir);
-    if(!dir.exists()) {
-        return true;
-    }
-    if(!FS::ensureFolderPathExists(toDir)) {
-        return false;
-    }
-    const int absSourcePathLength = dir.absoluteFilePath(fromDir).length();
-
-    QDirIterator it(fromDir, QDirIterator::Subdirectories);
-    while (it.hasNext()){
-        it.next();
-        const auto fileInfo = it.fileInfo();
-        auto fileName = fileInfo.fileName();
-        if(fileName == "." || fileName == "..") {
-            continue;
-        }
-        const QString subPathStructure = fileInfo.absoluteFilePath().mid(absSourcePathLength);
-        const QString constructedAbsolutePath = toDir + subPathStructure;
-
-        if(fileInfo.isDir()){
-            //Create directory in target folder
-            dir.mkpath(constructedAbsolutePath);
-        } else if(fileInfo.isFile()) {
-            QFileInfo targetFileInfo(constructedAbsolutePath);
-            if(targetFileInfo.exists()) {
-                continue;
-            }
-            // move
-            QFile::rename(fileInfo.absoluteFilePath(), constructedAbsolutePath);
-        }
-    }
-
-    dir.removeRecursively();
-    return true;
-}
-
-}
-
-void InstanceImportTask::processModrinth() {
-    std::vector<Modrinth::File> files;
-    QString minecraftVersion, fabricVersion, quiltVersion, forgeVersion, neoforgeVersion;
-    try
-    {
-        QString indexPath = FS::PathCombine(m_stagingPath, "modrinth.index.json");
-        auto doc = Json::requireDocument(indexPath);
-        auto obj = Json::requireObject(doc, "modrinth.index.json");
-        int formatVersion = Json::requireInteger(obj, "formatVersion", "modrinth.index.json");
-        if (formatVersion == 1)
-        {
-            auto game = Json::requireString(obj, "game", "modrinth.index.json");
-            if (game != "minecraft")
-            {
-                throw JSONValidationError("Unknown game: " + game);
-            }
-
-            auto jsonFiles = Json::requireIsArrayOf<QJsonObject>(obj, "files", "modrinth.index.json");
-            for(auto & obj: jsonFiles) {
-                Modrinth::File file;
-                auto dirtyPath = Json::requireString(obj, "path");
-                dirtyPath.replace('\\', '/');
-                auto simplifiedPath = QDir::cleanPath(dirtyPath);
-                QFileInfo fileInfo (simplifiedPath);
-                if(simplifiedPath.startsWith("../") || simplifiedPath.contains("/../") || fileInfo.isAbsolute()) {
-                    throw JSONValidationError("Invalid path found in modpack files:\n\n" + simplifiedPath);
-                }
-                file.path = simplifiedPath;
-
-                // env doesn't have to be present, in that case mod is required
-                auto env = Json::ensureObject(obj, "env");
-                auto clientEnv = Json::ensureString(env, "client", "required");
-
-                if(clientEnv == "required") {
-                    // NOOP
-                }
-                else if(clientEnv == "optional") {
-                    file.path += ".disabled";
-                }
-                else if(clientEnv == "unsupported") {
-                    continue;
-                }
-
-                QJsonObject hashes = Json::requireObject(obj, "hashes");
-                QString hash;
-                QCryptographicHash::Algorithm hashAlgorithm;
-                hash = Json::ensureString(hashes, "sha256");
-                hashAlgorithm = QCryptographicHash::Sha256;
-                if (hash.isEmpty())
-                {
-                    hash = Json::ensureString(hashes, "sha512");
-                    hashAlgorithm = QCryptographicHash::Sha512;
-                    if (hash.isEmpty())
-                    {
-                        hash = Json::ensureString(hashes, "sha1");
-                        hashAlgorithm = QCryptographicHash::Sha1;
-                        if (hash.isEmpty())
-                        {
-                            throw JSONValidationError("No hash found for: " + file.path);
-                        }
-                    }
-                }
-                file.hash = QByteArray::fromHex(hash.toLatin1());
-                file.hashAlgorithm = hashAlgorithm;
-                if (obj.contains("fileSize"))
-                {
-                    file.size = Json::requireBoundedInteger(obj, "fileSize", 0, Json::MaxExactInteger);
-                }
-                // Do not use requireUrl, which uses StrictMode, instead use QUrl's default TolerantMode (as Modrinth seems to incorrectly handle spaces)
-                file.download = Json::requireValueString(Json::ensureArray(obj, "downloads").first(), "Download URL for " + file.path);
-                if (!file.download.isValid())
-                {
-                    throw JSONValidationError("Download URL for " + file.path + " is not a correctly formatted URL");
-                }
-                files.push_back(file);
-            }
-
-            auto dependencies = Json::requireObject(obj, "dependencies", "modrinth.index.json");
-            for (auto it = dependencies.begin(), end = dependencies.end(); it != end; ++it)
-            {
-                QString name = it.key();
-                if (name == "minecraft")
-                {
-                    if (!minecraftVersion.isEmpty())
-                        throw JSONValidationError("Duplicate Minecraft version");
-                    minecraftVersion = Json::requireValueString(*it, "Minecraft version");
-                }
-                else if (name == "fabric-loader")
-                {
-                    if (!fabricVersion.isEmpty())
-                        throw JSONValidationError("Duplicate Fabric Loader version");
-                    fabricVersion = Json::requireValueString(*it, "Fabric Loader version");
-                }
-                else if (name == "quilt-loader")
-                {
-                    if (!quiltVersion.isEmpty())
-                        throw JSONValidationError("Duplicate Quilt Loader version");
-                    quiltVersion = Json::requireValueString(*it, "Quilt Loader version");
-                }
-                else if (name == "forge")
-                {
-                    if (!forgeVersion.isEmpty())
-                        throw JSONValidationError("Duplicate Forge version");
-                    forgeVersion = Json::requireValueString(*it, "Forge version");
-                }
-                else if (name == "neoforge")
-                {
-                    if (!neoforgeVersion.isEmpty())
-                        throw JSONValidationError("Duplicate NeoForge version");
-                    neoforgeVersion = Json::requireValueString(*it, "NeoForge version");
-                }
-                else
-                {
-                    throw JSONValidationError("Unknown dependency type: " + name);
-                }
-            }
-        }
-        else
-        {
-            throw JSONValidationError(QStringLiteral("Unknown format version: %s").arg(formatVersion));
-        }
-        QFile::remove(indexPath);
-    }
-    catch (const JSONValidationError &e)
-    {
-        emitFailed(tr("Could not understand pack index:\n") + e.cause());
-        return;
-    }
-    QString clientOverridePath = FS::PathCombine(m_stagingPath, "client-overrides");
-    if (QFile::exists(clientOverridePath)) {
-        QString mcPath = FS::PathCombine(m_stagingPath, ".minecraft");
-        if (!QFile::rename(clientOverridePath, mcPath)) {
-            emitFailed(tr("Could not rename the overrides folder:\n") + "overrides");
+void InstanceImportTask::processModrinth()
+{
+    m_stopModrinthWork = std::make_shared<std::atomic_bool>(false);
+    const auto stopped = m_stopModrinthWork;
+    auto pack = std::make_shared<Modrinth::PackManifest>();
+    auto watcher = new QFutureWatcher<QString>(this);
+    connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher, pack] {
+        auto error = watcher->result();
+        watcher->deleteLater();
+        if (*m_stopModrinthWork) {
+            emitAborted();
             return;
         }
-    }
+        if (!error.isEmpty()) {
+            emitFailed(error);
+            return;
+        }
+        pack->projectId = m_projectId;
+        pack->versionId = m_versionId;
+        downloadModrinthFiles(pack);
+    });
+    const auto archive = m_archivePath;
+    const auto staging = m_stagingPath;
+    watcher->setFuture(QtConcurrent::run([archive, staging, pack, stopped]() -> QString {
+        try {
+            QTemporaryDir temp(QDir(staging).filePath("pack-XXXXXX"));
+            if (!temp.isValid())
+                return tr("Cannot create a temporary folder for the modpack.");
+            *pack = Modrinth::PackManifest::readArchive(archive, QDir(temp.path()), Modrinth::caseInsensitivePaths(QDir(staging)));
+            if (!*stopped)
+                pack->installOverrides(QDir(temp.path()), QDir(staging).filePath(".minecraft"));
+        } catch (const Exception &error) {
+            return error.cause();
+        }
+        return {};
+    }));
+}
 
-    // TODO: only extract things we actually want instead of everything only to just delete it afterwards ...
-    if(!mergeOverrides(FS::PathCombine(m_stagingPath, "client-overrides"), FS::PathCombine(m_stagingPath, ".minecraft"))) {
-        emitFailed(tr("Could not merge the overrides folder:\n") + "client-overrides");
-        return;
-    }
-
-    if(!mergeOverrides(FS::PathCombine(m_stagingPath, "overrides"), FS::PathCombine(m_stagingPath, ".minecraft"))) {
-        emitFailed(tr("Could not merge the overrides folder:\n") + "overrides");
-        return;
-    }
-
-    FS::deletePath(FS::PathCombine(m_stagingPath, "server-overrides"));
-
-
+void InstanceImportTask::downloadModrinthFiles(const std::shared_ptr<Modrinth::PackManifest> &pack)
+{
     QString configPath = FS::PathCombine(m_stagingPath, "instance.cfg");
     auto instanceSettings = std::make_shared<INISettingsObject>(configPath);
     instanceSettings->registerSetting("InstanceType", "Legacy");
@@ -467,15 +315,11 @@ void InstanceImportTask::processModrinth() {
     MinecraftInstance instance(m_globalSettings, instanceSettings, m_stagingPath);
     auto components = instance.getPackProfile();
     components->buildingFromScratch();
-    components->setComponentVersion("net.minecraft", minecraftVersion, true);
-    if (!fabricVersion.isEmpty())
-        components->setComponentVersion("net.fabricmc.fabric-loader", fabricVersion, true);
-    if (!quiltVersion.isEmpty())
-        components->setComponentVersion("org.quiltmc.quilt-loader", quiltVersion, true);
-    if (!forgeVersion.isEmpty())
-        components->setComponentVersion("net.minecraftforge", forgeVersion, true);
-    if (!neoforgeVersion.isEmpty())
-        components->setComponentVersion("net.neoforged", neoforgeVersion, true);
+    components->setComponentVersion("net.minecraft", pack->components.value("minecraft"), true);
+    for (auto it = pack->components.cbegin(); it != pack->components.cend(); ++it) {
+        if (it.key() != "minecraft")
+            components->setComponentVersion(Modrinth::componentIds().value(it.key()), it.value(), true);
+    }
     if (m_instIcon != "default")
     {
         instance.setIconKey(m_instIcon);
@@ -484,9 +328,11 @@ void InstanceImportTask::processModrinth() {
     instance.saveNow();
 
     m_filesNetJob = new NetJob(tr("Mod download"), APPLICATION->network());
-    for (auto &file : files)
+    for (const auto &file : pack->files)
     {
-        auto path = FS::PathCombine(m_stagingPath, ".minecraft", file.path);
+        if (file.source != "index")
+            continue;
+        auto path = FS::PathCombine(m_stagingPath, ".minecraft", file.diskPath());
         qDebug() << "Will download" << file.download << "to" << path;
         auto dl = Net::Download::makeFile(file.download, path);
         dl->addValidator(new Net::ChecksumValidator(file.hashAlgorithm, file.hash));
@@ -496,17 +342,40 @@ void InstanceImportTask::processModrinth() {
         }
         m_filesNetJob->addNetAction(dl);
     }
-    connect(m_filesNetJob.get(), &NetJob::succeeded, this, [&]()
+    connect(m_filesNetJob.get(), &NetJob::succeeded, this, [this, pack]()
     {
         m_filesNetJob.reset();
-        emitSucceeded();
+        setStatus(tr("Verifying pack files…"));
+        const auto stopped = m_stopModrinthWork;
+        const QDir staging(m_stagingPath);
+        auto watcher = new QFutureWatcher<QString>(this);
+        connect(watcher, &QFutureWatcher<QString>::finished, this, [this, watcher] {
+            const auto error = watcher->result();
+            watcher->deleteLater();
+            if (*m_stopModrinthWork)
+                emitAborted();
+            else if (error.isEmpty())
+                emitSucceeded();
+            else
+                emitFailed(error);
+        });
+        watcher->setFuture(QtConcurrent::run([staging, pack, stopped]() -> QString {
+            try {
+                pack->verifyInstallation(QDir(staging.filePath(".minecraft")), stopped.get());
+                if (!*stopped)
+                    pack->save(staging);
+                return {};
+            } catch (const Exception &error) {
+                return error.cause();
+            }
+        }));
     });
-    connect(m_filesNetJob.get(), &NetJob::failed, [&](const QString &reason)
+    connect(m_filesNetJob.get(), &NetJob::failed, this, [this](const QString &reason)
     {
         m_filesNetJob.reset();
         emitFailed(m_stopped ? tr("Instance import was stopped.") : reason);
     });
-    connect(m_filesNetJob.get(), &NetJob::progress, [&](qint64 current, qint64 total)
+    connect(m_filesNetJob.get(), &NetJob::progress, this, [this](qint64 current, qint64 total)
     {
         setProgress(current, total);
     });

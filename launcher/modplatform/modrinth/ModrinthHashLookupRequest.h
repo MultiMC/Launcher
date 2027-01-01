@@ -25,6 +25,10 @@ struct HashLookupResponseData
     QFileInfo fileInfo;
     bool found;
     QJsonObject fileJson;
+    QString sha512;
+    QString projectId;
+    QString versionId;
+    QString versionNumber;
 };
 
 class HashLookupRequest : public NetAction
@@ -32,10 +36,16 @@ class HashLookupRequest : public NetAction
 public:
     using Ptr = shared_qobject_ptr<HashLookupRequest>;
 
-    explicit HashLookupRequest(QList<HashLookupData> hashes, QList<HashLookupResponseData> *output);
-    static Ptr make(QList<HashLookupData> hashes, QList<HashLookupResponseData> *output) {
+    using Results = std::shared_ptr<QList<HashLookupResponseData>>;
+    static QList<HashLookupResponseData> parse(const QList<HashLookupData> &files, const QJsonObject &versions);
+    bool canAbort() override { return true; }
+    bool abort() override;
+    explicit HashLookupRequest(QList<HashLookupData> hashes, Results output);
+    static Ptr make(QList<HashLookupData> hashes, Results output) {
         return Ptr(new HashLookupRequest(hashes, output));
     }
+    /// Collects version objects by installed hash. With filters, they are the latest versions that match.
+    static Ptr versions(const QList<HashLookupData> &hashes, const QJsonObject &filters, std::shared_ptr<QJsonObject> output);
 
 protected slots:
     void downloadProgress(qint64 bytesReceived, qint64 bytesTotal) override;
@@ -48,8 +58,10 @@ public slots:
 
 private:
     QList<HashLookupData> m_hashes;
-    std::shared_ptr<QList<HashLookupResponseData>> m_output;
-    bool finished = true;
+    Results m_output;
+    QJsonObject m_filters;
+    std::shared_ptr<QJsonObject> m_versions;
+    bool m_aborted = false;
 };
 
 }
