@@ -84,7 +84,7 @@ slots:
 
         QTest::newRow("missing") << QString("missing.png") << QByteArray("not an image") << QSize();
         QTest::newRow("invalid") << QString("icon.png") << QByteArray("not an image") << QSize();
-        QTest::newRow("too-many-bytes") << QString("icon.png") << QByteArray(2 * 1024 * 1024 + 1, 'x') << QSize();
+        QTest::newRow("too-many-bytes") << QString("icon.png") << QByteArray(5 * 1024 * 1024 + 1, 'x') << QSize();
         QTest::newRow("oversized-png-width") << QString("icon.png") << QByteArray() << QSize(4096, 64);
         QTest::newRow("oversized-png-height") << QString("icon.png") << QByteArray() << QSize(64, 4096);
         QTest::newRow("oversized-jpeg") << QString("icon.jpg") << QByteArray() << QSize(64, 4096);

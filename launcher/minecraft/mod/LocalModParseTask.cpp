@@ -19,7 +19,7 @@ namespace {
 
 constexpr int IconThumbnailSize = 64;
 constexpr int MaxIconDimension = 1024;
-constexpr quint64 MaxIconBytes = 2 * 1024 * 1024;
+constexpr quint64 MaxIconBytes = 5 * 1024 * 1024;
 constexpr int PngSignatureSize = 8;
 constexpr int PngChunkOverhead = 12; // Length, type and CRC.
 
