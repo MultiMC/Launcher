@@ -1,5 +1,6 @@
 
 #include <JlCompress.h>
+#include <QImageWriter>
 #include <QTest>
 #include <QTemporaryDir>
 #include "TestUtil.h"
@@ -46,8 +47,10 @@ slots:
         QDir source(files.path());
         FS::write(source.filePath(metadataFile), metadata);
         QVERIFY(source.mkpath("assets"));
-        QImage image(128, 64, QImage::Format_ARGB32);
-        image.fill(Qt::red);
+        QImage image(128, 64, QImage::Format_Indexed8);
+        image.setColorTable({qRgb(0, 0, 0), qRgba(255, 0, 0, 128)});
+        image.fill(1);
+        image.setText("Description", "Bundled mod artwork");
         QVERIFY(image.save(source.filePath("assets/icon.png")));
         QImage small(16, 16, QImage::Format_ARGB32);
         small.fill(Qt::blue);
@@ -64,7 +67,8 @@ slots:
         QCOMPARE(task.result()->details->mod_id, QString("example"));
         QCOMPARE(task.result()->details->version, QString("1"));
         QCOMPARE(task.result()->icon.size(), QSize(64, 32));
-        QCOMPARE(task.result()->icon.pixelColor(0, 0), QColor(Qt::red));
+        QCOMPARE(task.result()->icon.pixelColor(0, 0), QColor(255, 0, 0, 128));
+        QVERIFY(task.result()->icon.textKeys().isEmpty());
 
         LocalModParseTask metadataOnly(0, mod.type(), archive);
         metadataOnly.run();
@@ -76,17 +80,21 @@ slots:
     {
         QTest::addColumn<QString>("iconPath");
         QTest::addColumn<QByteArray>("iconBytes");
+        QTest::addColumn<QSize>("imageSize");
 
-        QTest::newRow("missing") << QString("missing.png") << QByteArray("not an image");
-        QTest::newRow("invalid") << QString("icon.png") << QByteArray("not an image");
-        QTest::newRow("too-many-bytes") << QString("icon.png") << QByteArray(2 * 1024 * 1024 + 1, 'x');
-        QTest::newRow("oversized-image") << QString("icon.png") << QByteArray();
+        QTest::newRow("missing") << QString("missing.png") << QByteArray("not an image") << QSize();
+        QTest::newRow("invalid") << QString("icon.png") << QByteArray("not an image") << QSize();
+        QTest::newRow("too-many-bytes") << QString("icon.png") << QByteArray(2 * 1024 * 1024 + 1, 'x') << QSize();
+        QTest::newRow("oversized-png-width") << QString("icon.png") << QByteArray() << QSize(4096, 64);
+        QTest::newRow("oversized-png-height") << QString("icon.png") << QByteArray() << QSize(64, 4096);
+        QTest::newRow("oversized-jpeg") << QString("icon.jpg") << QByteArray() << QSize(64, 4096);
     }
 
     void unusableBundledIcon()
     {
         QFETCH(QString, iconPath);
         QFETCH(QByteArray, iconBytes);
+        QFETCH(QSize, imageSize);
 
         QTemporaryDir files;
         QTemporaryDir mods;
@@ -95,13 +103,14 @@ slots:
         QDir source(files.path());
         FS::write(source.filePath("fabric.mod.json"),
                   R"({"id":"example","name":"Example","icon":")" + iconPath.toUtf8() + R"("})");
-        const auto imagePath = source.filePath("icon.png");
-        if (iconBytes.isEmpty()) {
-            QImage image(1025, 64, QImage::Format_ARGB32);
+        if (imageSize.isValid()) {
+            QImage image(imageSize, QImage::Format_RGB32);
             image.fill(Qt::red);
-            QVERIFY(image.save(imagePath));
+            if (iconPath.endsWith(".jpg") && !QImageWriter::supportedImageFormats().contains("jpeg"))
+                QSKIP("The Qt JPEG plugin is not installed");
+            QVERIFY(image.save(source.filePath(iconPath)));
         } else {
-            FS::write(imagePath, iconBytes);
+            FS::write(source.filePath("icon.png"), iconBytes);
         }
 
         const QFileInfo archive(QDir(mods.path()).filePath("example.jar"));

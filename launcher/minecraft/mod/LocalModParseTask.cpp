@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QMap>
+#include <QtEndian>
 #include <quazip.h>
 #include <quazipfile.h>
 #include <toml.h>
@@ -18,7 +19,9 @@ namespace {
 
 constexpr int IconThumbnailSize = 64;
 constexpr int MaxIconDimension = 1024;
-constexpr qint64 MaxIconBytes = 2 * 1024 * 1024;
+constexpr quint64 MaxIconBytes = 2 * 1024 * 1024;
+constexpr int PngSignatureSize = 8;
+constexpr int PngChunkOverhead = 12; // Length, type and CRC.
 
 QString ReadIconPath(const QJsonValue &icon)
 {
@@ -43,6 +46,43 @@ QString ReadIconPath(const QJsonValue &icon)
     return match == paths.end() ? paths.last() : match.value();
 }
 
+QByteArray PngThumbnailData(const QByteArray &png)
+{
+    const int headerLength = 13;
+    if (png.size() < PngSignatureSize + PngChunkOverhead + headerLength)
+        return {};
+    const auto header = png.constData() + PngSignatureSize;
+    if (qFromBigEndian<quint32>(header) != headerLength || QLatin1String(header + 4, 4) != "IHDR")
+        return {};
+    const auto width = qFromBigEndian<quint32>(header + 8);
+    const auto height = qFromBigEndian<quint32>(header + 12);
+    if (width == 0 || height == 0 || width > MaxIconDimension || height > MaxIconDimension)
+        return {};
+
+    // Keep pixel data, transparency and simple color hints. Compressed text
+    // and profiles aren't needed for thumbnails and can inflate independently.
+    QByteArray image = png.left(PngSignatureSize);
+    image.reserve(png.size());
+    int offset = PngSignatureSize;
+    while (png.size() - offset >= PngChunkOverhead)
+    {
+        const auto chunk = png.constData() + offset;
+        const auto length = qFromBigEndian<quint32>(chunk);
+        if (length > quint32(png.size() - offset - PngChunkOverhead))
+            return {};
+
+        const int chunkSize = int(length) + PngChunkOverhead;
+        const QLatin1String type(chunk + 4, 4);
+        const bool critical = chunk[4] >= 'A' && chunk[4] <= 'Z';
+        if (critical || type == "tRNS" || type == "sRGB" || type == "gAMA" || type == "cHRM")
+            image.append(chunk, chunkSize);
+        if (type == "IEND")
+            return image;
+        offset += chunkSize;
+    }
+    return {};
+}
+
 QImage ReadModIcon(QuaZip &zip, QString path)
 {
     // A leading slash also refers to the JAR root. Never resolve a path outside the archive.
@@ -51,23 +91,39 @@ QImage ReadModIcon(QuaZip &zip, QString path)
     if (path.isEmpty() || !zip.setCurrentFile(path, QuaZip::csSensitive))
         return {};
 
+    QuaZipFileInfo64 entry;
+    if (!zip.getCurrentFileInfo(&entry) || entry.uncompressedSize == 0 ||
+        entry.uncompressedSize > MaxIconBytes || entry.compressedSize > MaxIconBytes)
+        return {};
+
     QuaZipFile file(&zip);
     if (!file.open(QIODevice::ReadOnly))
         return {};
-    const auto bytes = file.size();
-    if (bytes <= 0 || bytes > MaxIconBytes)
+    const qint64 expectedBytes = entry.uncompressedSize;
+    auto data = file.read(expectedBytes + 1);
+    const auto readError = file.getZipError();
+    file.close();
+    if (readError != UNZ_OK || file.getZipError() != UNZ_OK || data.size() != expectedBytes)
+        return {};
+
+    QByteArray format;
+    if (data.startsWith("\x89PNG\r\n\x1a\n"))
+    {
+        data = PngThumbnailData(data);
+        format = "png";
+    }
+    else if (data.startsWith("\xff\xd8\xff"))
+        format = "jpeg";
+    if (format.isEmpty() || data.isEmpty())
         return {};
 
     QBuffer buffer;
-    buffer.setData(file.read(MaxIconBytes + 1));
-    file.close();
-    if (file.getZipError() != UNZ_OK || buffer.size() != bytes || !buffer.open(QIODevice::ReadOnly))
+    buffer.setData(data);
+    if (!buffer.open(QIODevice::ReadOnly))
         return {};
 
-    QImageReader reader(&buffer);
-    const auto format = reader.format();
-    if (format != "png" && format != "jpeg")
-        return {};
+    QImageReader reader(&buffer, format);
+    reader.setAutoDetectImageFormat(false);
     const auto size = reader.size();
     if (size.isEmpty() || size.width() > MaxIconDimension || size.height() > MaxIconDimension)
         return {};
